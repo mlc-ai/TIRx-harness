@@ -1,0 +1,9 @@
+Flash-Next runtime
+
+The Flash-Next target model follows the Qwen model configuration and vLLM
+v0.34.0 execution layout. The packaged GDN, hyper-connection, PLE and QSA
+operations include adaptations of vLLM kernels (Copyright contributors to the
+vLLM project, Apache License 2.0). The GDN and gated normalization operations
+include code derived from Flash Linear Attention (Songlin Yang and Yu Zhang,
+MIT License) and causal-conv1d (Tri Dao). Source files retain their authorship
+notices. The cuBLAS and FlashInfer implementations are runtime dependencies.

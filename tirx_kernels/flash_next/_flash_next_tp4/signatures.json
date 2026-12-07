@@ -1,0 +1,26 @@
+{
+  "ar_sum_bf16": {
+    "symbols": [
+      "ar_sum_bf16_kernel"
+    ],
+    "signature": "extern \"C\" __global__ void __launch_bounds__(128) ar_sum_bf16_kernel(nv_bfloat16* __restrict__ out_ptr, nv_bfloat16* __restrict__ part_ptr, int64_t* __restrict__ peers_ptr, int64_t cap, int rank, int64_t slot)"
+  },
+  "ar_moe_bf16": {
+    "symbols": [
+      "ar_moe_bf16_kernel"
+    ],
+    "signature": "extern \"C\" __global__ void __launch_bounds__(128) ar_moe_bf16_kernel(nv_bfloat16* __restrict__ glog_ptr, nv_bfloat16* __restrict__ out_ptr, int64_t* __restrict__ peers_ptr, nv_bfloat16* __restrict__ sout_ptr, nv_bfloat16* __restrict__ y_ptr, int64_t cap, int rank, int64_t slot)"
+  },
+  "silu_mul_bf16": {
+    "symbols": [
+      "silu_mul_bf16_kernel"
+    ],
+    "signature": "extern \"C\" __global__ void __launch_bounds__(128) silu_mul_bf16_kernel(nv_bfloat16* __restrict__ out_ptr, nv_bfloat16* __restrict__ sh_ptr, int ld, int n, int si)"
+  },
+  "ag_logits_f32": {
+    "symbols": [
+      "ag_logits_f32_kernel"
+    ],
+    "signature": "extern \"C\" __global__ void __launch_bounds__(128) ag_logits_f32_kernel(float* __restrict__ out_ptr, nv_bfloat16* __restrict__ part_ptr, int64_t* __restrict__ peers_ptr, int64_t cap, int n4, int rank, int64_t slot, int vl)"
+  }
+}
