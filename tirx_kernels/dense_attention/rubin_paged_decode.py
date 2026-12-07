@@ -4514,12 +4514,13 @@ def setup(data):
 CONFIGS = [{"label": "full_suite"}]
 
 
-def run_test(**kwargs):
-    """Run all timing and adversarial correctness cases from the harness task."""
-    from flashinfer_bench_evolve.tasks.rubin_paged_decode import benchmark
+def run_test(*, compare_baseline=False, **kwargs):
+    """Run all correctness gates. Set compare_baseline=True to also time the baseline."""
+    from tirx_kernels.dense_attention._paged_decode import benchmark
     from tirx_kernels.dense_attention import rubin_paged_decode as candidate
 
     rows = benchmark.run_suite(
+        compare_baseline=compare_baseline,
         candidate_fn=benchmark.tirx_run,
         candidate_prepare_fn=lambda *args: benchmark.tirx_prepare(candidate, *args),
     )
