@@ -1,0 +1,525 @@
+{
+ "format_version": 6,
+ "kernels": [
+  {
+   "name": "vadd",
+   "code": [
+    {
+     "ReadSpecial": {
+      "dst": 0,
+      "sreg": "CtaLinear"
+     }
+    },
+    {
+     "ReadSpecial": {
+      "dst": 1,
+      "sreg": "ThreadInCta"
+     }
+    },
+    {
+     "Binary": {
+      "op": "Mul",
+      "ty": {
+       "elem": "S32",
+       "lanes": 1
+      },
+      "dst": 3,
+      "a": {
+       "Reg": 0
+      },
+      "b": {
+       "Const": 1
+      }
+     }
+    },
+    {
+     "Binary": {
+      "op": "Add",
+      "ty": {
+       "elem": "S32",
+       "lanes": 1
+      },
+      "dst": 4,
+      "a": {
+       "Reg": 3
+      },
+      "b": {
+       "Reg": 1
+      }
+     }
+    },
+    {
+     "Mov": {
+      "dst": 2,
+      "src": {
+       "Reg": 4
+      }
+     }
+    },
+    {
+     "Compare": {
+      "op": "Lt",
+      "ty": {
+       "elem": "S32",
+       "lanes": 1
+      },
+      "dst": 5,
+      "a": {
+       "Reg": 2
+      },
+      "b": {
+       "Const": 2
+      }
+     }
+    },
+    {
+     "If": {
+      "cond": {
+       "Reg": 5
+      },
+      "else_pc": 11,
+      "end_pc": 11,
+      "elect": false
+     }
+    },
+    {
+     "Load": {
+      "ty": {
+       "elem": "F32",
+       "lanes": 1
+      },
+      "dst": 6,
+      "buf": 0,
+      "offset": {
+       "Reg": 2
+      },
+      "sem": "Weak",
+      "scope": "Gpu",
+      "mods": {
+       "cache": "Default",
+       "evict": "Normal",
+       "l2_prefetch": 0,
+       "policy": null,
+       "nc": false,
+       "uniform": false,
+       "metadata": false
+      }
+     }
+    },
+    {
+     "Load": {
+      "ty": {
+       "elem": "F32",
+       "lanes": 1
+      },
+      "dst": 7,
+      "buf": 1,
+      "offset": {
+       "Reg": 2
+      },
+      "sem": "Weak",
+      "scope": "Gpu",
+      "mods": {
+       "cache": "Default",
+       "evict": "Normal",
+       "l2_prefetch": 0,
+       "policy": null,
+       "nc": false,
+       "uniform": false,
+       "metadata": false
+      }
+     }
+    },
+    {
+     "Binary": {
+      "op": "Add",
+      "ty": {
+       "elem": "F32",
+       "lanes": 1
+      },
+      "dst": 8,
+      "a": {
+       "Reg": 6
+      },
+      "b": {
+       "Reg": 7
+      }
+     }
+    },
+    {
+     "Store": {
+      "ty": {
+       "elem": "F32",
+       "lanes": 1
+      },
+      "buf": 2,
+      "offset": {
+       "Reg": 2
+      },
+      "value": {
+       "Reg": 8
+      },
+      "sem": "Weak",
+      "scope": "Gpu",
+      "mods": {
+       "cache": "Default",
+       "evict": "Normal",
+       "l2_prefetch": 0,
+       "policy": null,
+       "nc": false,
+       "uniform": false,
+       "metadata": false
+      }
+     }
+    },
+    "EndIf",
+    "Exit"
+   ],
+   "code_sites": [
+    4294967295,
+    4294967295,
+    4294967295,
+    4294967295,
+    4294967295,
+    4294967295,
+    0,
+    1,
+    2,
+    4294967295,
+    3,
+    4294967295,
+    4294967295
+   ],
+   "consts": [
+    {
+     "ty": {
+      "elem": "S32",
+      "lanes": 1
+     },
+     "bits": 4
+    },
+    {
+     "ty": {
+      "elem": "S32",
+      "lanes": 1
+     },
+     "bits": 128
+    },
+    {
+     "ty": {
+      "elem": "S32",
+      "lanes": 1
+     },
+     "bits": 1024
+    }
+   ],
+   "strings": [],
+   "sites": [
+    {
+     "kind": "tirx.IfThenElse",
+     "spans": [
+      {
+       "file": "<str>",
+       "line": 9,
+       "col": 5,
+       "end_line": 10,
+       "end_col": 27
+      }
+     ],
+     "op_name": "",
+     "text": "",
+     "dtype": null,
+     "buffer": null
+    },
+    {
+     "kind": "ir.TensorLoad",
+     "spans": [
+      {
+       "file": "<str>",
+       "line": 10,
+       "col": 16,
+       "end_line": 10,
+       "end_col": 20
+      }
+     ],
+     "op_name": "",
+     "text": "",
+     "dtype": "float32",
+     "buffer": "a"
+    },
+    {
+     "kind": "ir.TensorLoad",
+     "spans": [
+      {
+       "file": "<str>",
+       "line": 10,
+       "col": 23,
+       "end_line": 10,
+       "end_col": 27
+      }
+     ],
+     "op_name": "",
+     "text": "",
+     "dtype": "float32",
+     "buffer": "b"
+    },
+    {
+     "kind": "tirx.BufferStore",
+     "spans": [
+      {
+       "file": "<str>",
+       "line": 10,
+       "col": 9,
+       "end_line": 10,
+       "end_col": 27
+      }
+     ],
+     "op_name": "",
+     "text": "",
+     "dtype": null,
+     "buffer": "c"
+    }
+   ],
+   "regs": [
+    {
+     "ty": {
+      "elem": "S32",
+      "lanes": 1
+     },
+     "name": "CtaLinear",
+     "uniform": true
+    },
+    {
+     "ty": {
+      "elem": "S32",
+      "lanes": 1
+     },
+     "name": "ThreadInCta",
+     "uniform": false
+    },
+    {
+     "ty": {
+      "elem": "S32",
+      "lanes": 1
+     },
+     "name": "i",
+     "uniform": false
+    },
+    {
+     "ty": {
+      "elem": "S32",
+      "lanes": 1
+     },
+     "name": null,
+     "uniform": true
+    },
+    {
+     "ty": {
+      "elem": "S32",
+      "lanes": 1
+     },
+     "name": null,
+     "uniform": false
+    },
+    {
+     "ty": {
+      "elem": "Pred",
+      "lanes": 1
+     },
+     "name": null,
+     "uniform": false
+    },
+    {
+     "ty": {
+      "elem": "F32",
+      "lanes": 1
+     },
+     "name": null,
+     "uniform": false
+    },
+    {
+     "ty": {
+      "elem": "F32",
+      "lanes": 1
+     },
+     "name": null,
+     "uniform": false
+    },
+    {
+     "ty": {
+      "elem": "F32",
+      "lanes": 1
+     },
+     "name": null,
+     "uniform": false
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "space": "global",
+     "dtype": {
+      "elem": "F32",
+      "lanes": 1
+     },
+     "shape": [
+      {
+       "Const": 1024
+      }
+     ],
+     "strides": [],
+     "param_slot": 0,
+     "base": 0,
+     "byte_len": null,
+     "align": 64,
+     "view_of": null,
+     "sync_words": false,
+     "base_reg": null
+    },
+    {
+     "name": "b",
+     "space": "global",
+     "dtype": {
+      "elem": "F32",
+      "lanes": 1
+     },
+     "shape": [
+      {
+       "Const": 1024
+      }
+     ],
+     "strides": [],
+     "param_slot": 1,
+     "base": 0,
+     "byte_len": null,
+     "align": 64,
+     "view_of": null,
+     "sync_words": false,
+     "base_reg": null
+    },
+    {
+     "name": "c",
+     "space": "global",
+     "dtype": {
+      "elem": "F32",
+      "lanes": 1
+     },
+     "shape": [
+      {
+       "Const": 1024
+      }
+     ],
+     "strides": [],
+     "param_slot": 2,
+     "base": 0,
+     "byte_len": null,
+     "align": 64,
+     "view_of": null,
+     "sync_words": false,
+     "base_reg": null
+    }
+   ],
+   "ops": [],
+   "preds": [],
+   "layouts": [],
+   "markers": [],
+   "permissions": [],
+   "topology": {
+    "grid": [
+     {
+      "Const": 8
+     },
+     {
+      "Const": 1
+     },
+     {
+      "Const": 1
+     }
+    ],
+    "cluster": [
+     1,
+     1,
+     1
+    ],
+    "block": [
+     128,
+     1,
+     1
+    ],
+    "static_smem_bytes": 0,
+    "dyn_smem_bytes": {
+     "Const": 0
+    },
+    "min_blocks_per_sm": null,
+    "cooperative": false,
+    "regs_per_thread": 0
+   },
+   "host_abi": [
+    {
+     "name": "a",
+     "local_name": "a",
+     "aliases": [],
+     "kind": "Buffer",
+     "dtype": {
+      "elem": "F32",
+      "lanes": 1
+     },
+     "shape": [
+      {
+       "Const": 1024
+      }
+     ],
+     "tensor_map": null,
+     "implicit_base": null,
+     "buf": 0
+    },
+    {
+     "name": "b",
+     "local_name": "b",
+     "aliases": [],
+     "kind": "Buffer",
+     "dtype": {
+      "elem": "F32",
+      "lanes": 1
+     },
+     "shape": [
+      {
+       "Const": 1024
+      }
+     ],
+     "tensor_map": null,
+     "implicit_base": null,
+     "buf": 1
+    },
+    {
+     "name": "c",
+     "local_name": "c",
+     "aliases": [],
+     "kind": "Buffer",
+     "dtype": {
+      "elem": "F32",
+      "lanes": 1
+     },
+     "shape": [
+      {
+       "Const": 1024
+      }
+     ],
+     "tensor_map": null,
+     "implicit_base": null,
+     "buf": 2
+    }
+   ],
+   "arch": null,
+   "requirements": {
+    "implicit_tmem": false,
+    "dynamic_tmem_lifecycle": false,
+    "readonly_proxy": false,
+    "grid_dependency": false,
+    "raw_tensor_map_registry": false,
+    "overlapping_launch": false
+   },
+   "unsupported": []
+  }
+ ]
+}

@@ -1,0 +1,136 @@
+"""A W take collects every live share: those given to its handoff and those the taking instance holds itself.
+
+Warp 0 writes a buffer and gives W; readers A (warp 1) and B (warp 2) each take a read share. A returns its share to
+warp 0 on `a_done`, B on `empty`; warp 0 keeps A's share and takes W on `empty` to rewrite the buffer. The shares
+the taker holds come from its own earlier takes, so the verdict is the same in every delivery order.
+"""
+
+import numpy as np
+import pytest
+
+import tirx_kernels.tirx_lite as txl
+from tests.analysis_tools.megacheck.rules.test_delivery_order import (
+    ORDERS,
+    assert_clean,
+    assert_error,
+)
+from tests.analysis_tools.megacheck.support import R, W, cuda_kernel, init_barriers
+from tirx_harness import megacheck as mk
+
+C1 = r"no permission covers|access before take|does not allow"
+
+
+@pytest.fixture(params=ORDERS)
+def order(request, monkeypatch):
+    monkeypatch.setenv("MK_EFFECT_PERMUTE", request.param)
+    return request.param
+
+
+def _kernel(
+    *,
+    third_reader=False,
+    give_held_away=False,
+    b_returns=True,
+    write_early=False,
+    join=True,
+    write_after_give=False,
+    retake=False,
+):
+    @cuda_kernel(warps=4 if third_reader else 3, grid=1, arch="sm_100a")
+    def kernel(output: txl.Tensor((32,), txl.u32)):
+        lane, warp = txl.lane_id(), txl.warp_id()
+        pool = txl.smem_pool()
+        full = txl.MBarrier(pool, 1)
+        a_done = txl.MBarrier(pool, 1)
+        empty = txl.MBarrier(pool, 1)
+        c_done = txl.MBarrier(pool, 1)
+        data = pool.alloc((32,), txl.u32)
+        pool.commit()
+        init_barriers((full, 32), (a_done, 32), (empty, 32), (c_done, 32))
+        launch = mk.link()
+        ready = mk.link(mk.contracts.Mbarrier, full)
+        a_link = mk.link(mk.contracts.Mbarrier, a_done)
+        e_link = mk.link(mk.contracts.Mbarrier, empty)
+        c_link = mk.link(mk.contracts.Mbarrier, c_done)
+        with txl.if_(warp == 0), txl.then_():
+            with mk.task("writer", 0):
+                mk.take(launch, 0, owns=W(data[:32]))
+                txl.ptx.st.shared.u32(data.ptr_to([lane]), txl.uint32(1))
+                mk.give(ready, 0, at=(0,), owns=W(data[:32]))
+                mk.take(a_link, 0, at=(0, 0), owns=R(data[:32]))
+                # Each lane reads its neighbour's word under A's share; the rewrite below must follow it.
+                value = txl.local_scalar(txl.u32)
+                txl.ptx.ld.shared.u32(value, data.ptr_to([(lane + 1) % 32]))
+                if give_held_away:
+                    txl.cuda.warp_sync()
+                    mk.give(launch, 0, owns=R(data[:32]))
+                if write_early:
+                    txl.ptx.st.shared.u32(data.ptr_to([lane]), txl.uint32(2))
+                mk.take(e_link, 0, at=(0, 0), owns=W(data[:32]))
+                if join:
+                    txl.cuda.warp_sync()
+                txl.ptx.st.shared.u32(data.ptr_to([lane]), value + txl.uint32(3))
+                txl.cuda.warp_sync()
+                mk.give(launch, 0, owns=W(data[:32]))
+                if write_after_give:
+                    txl.ptx.st.shared.u32(data.ptr_to([lane]), txl.uint32(4))
+                if retake:
+                    # The same lanes take the buffer back and read their neighbour's word: the rewrite left with the
+                    # give, so the instance keeps no record of it.
+                    mk.take(launch, 1, owns=R(data[:32]))
+                    again = txl.local_scalar(txl.u32)
+                    txl.ptx.ld.shared.u32(again, data.ptr_to([(lane + 1) % 32]))
+                    txl.cuda.warp_sync()
+                    mk.give(launch, 1, owns=R(data[:32]))
+        readers = ((1, a_link, True), (2, e_link, b_returns)) + (
+            ((3, c_link, True),) if third_reader else ()
+        )
+        for reader, link, returns in readers:
+            with txl.if_(warp == reader), txl.then_():
+                with mk.task("read", reader):
+                    if returns:
+                        mk.take(ready, 0, at=(0, 0), owns=R(data[:32]))
+                        value = txl.local_scalar(txl.u32)
+                        txl.ptx.ld.shared.u32(value, data.ptr_to([lane]))
+                        mk.give(link, 0, at=(0,), owns=R(data[:32]))
+                    else:
+                        mk.give(link, 0, at=(0,), owns=())
+
+    return kernel.func, {"output": np.zeros(32, np.uint32)}
+
+
+def test_take_collects_the_share_it_holds(order):
+    assert_clean(*_kernel())
+
+
+def test_a_share_held_elsewhere_is_still_missing(order):
+    # Reader C returns its share on a barrier the writer never waits on.
+    assert_error(*_kernel(third_reader=True), r"needs every share")
+
+
+def test_a_share_the_taker_gave_away_is_missing(order):
+    assert_error(*_kernel(give_held_away=True), r"needs every share")
+
+
+def test_a_take_given_no_share_does_not_upgrade(order):
+    # B reads nothing and only signals `empty`: every live share is A's, held by the taker, and none comes through.
+    assert_error(*_kernel(b_returns=False), r"needs every share")
+
+
+def test_a_write_before_the_take_is_rejected(order):
+    assert_error(*_kernel(write_early=True), C1)
+
+
+def test_the_takers_own_reads_still_need_an_order(order):
+    # Lane i read lane i + 1's word; without the warp join the rewrite races it inside the instance (C2).
+    assert_error(*_kernel(join=False), r"race|not ordered|unordered")
+
+
+def test_the_collected_share_leaves_with_the_give(order):
+    # After the W take the instance holds one share; giving it leaves nothing to write under.
+    assert_error(*_kernel(write_after_give=True), C1)
+
+
+def test_records_leave_with_the_collected_share(order):
+    # The rewrite answers to the collected share and leaves with its give; the retaken read is not raced against it.
+    assert_clean(*_kernel(retake=True))

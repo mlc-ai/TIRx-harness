@@ -10,3 +10,5 @@ Generic NumSim ABI, frontend, runtime, and code-generation tests remain under
 
 Synccheck and Racecheck keep their complete-kernel tests under each tool's
 `corpus/` directory.
+
+MegaCheck's tests are under `megacheck/` (see its README).

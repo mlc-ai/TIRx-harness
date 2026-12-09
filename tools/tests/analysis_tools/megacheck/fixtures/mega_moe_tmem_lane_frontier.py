@@ -1,0 +1,80 @@
+"""The original source has no extra warp join between the barrier wait, lane
+payload acquisition and the collective synchronous TCGEN load."""
+
+import numpy as np
+
+import tirx_kernels.tirx_lite as txl
+from tests.analysis_tools.megacheck.support import cuda_kernel
+from tirx_harness import megacheck as mk
+from tirx_harness.megacheck.permission import R, W
+
+
+def case(*, isolated_acquire=True, omit_take=False):
+    @cuda_kernel(warps=2, grid=1, arch="sm_100a")
+    def kernel(out: txl.Tensor((256,), txl.u32)):
+        warp, lane = txl.warp_id(), txl.lane_id()
+        pool = txl.smem_pool()
+        source = pool.alloc((1024,), txl.u32, align=1024)
+        address = pool.alloc((1,), txl.u32)
+        done_bar = txl.TCGen05Bar(pool, 1)
+        pool.commit()
+        done_bar.init(1)
+        txl.ptx.fence.mbarrier_init.release.cluster()
+        with txl.if_(warp == 0), txl.then_():
+            txl.ptx["tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32"](
+                address.ptr_to([0]), txl.uint32(32)
+            )
+        txl.cuda.cta_sync()
+        base = txl.local_scalar(txl.u32)
+        txl.ptx.ld.shared.u32(base, address.ptr_to([0]))
+        launch = mk.link()
+        done = mk.link(mk.contracts.Mbarrier, done_bar)
+        whole = W((address, 0, 128, 0, 8))
+        with txl.if_((warp == 0) & (lane == 0)), txl.then_():
+            with mk.task("issue_tmem_source", 0):
+                mk.take(launch, 0, owns=(W(source[:]), whole))
+                with txl.serial(1024) as i:
+                    txl.ptx.st.shared.u32(source.ptr_to([i]), txl.cast(i, "uint32"))
+                txl.ptx.fence.proxy.async_.shared__cta()
+                descriptor = txl.SmemDescriptor()
+                descriptor.init(source.ptr_to([0]), ldo=1, sdo=8, swizzle=0)
+                txl.ptx["tcgen05.cp.cta_group::1.128x256b"](base, descriptor.desc)
+                mk.give(done, 0, at=(0, 0), owns=(R(source[:]), whole), completion="tcgen05")
+        with txl.if_(warp == 1), txl.then_():
+            fragment = tuple(
+                W(
+                    (
+                        address,
+                        (warp % 4) * 32 + lane // 4 + row * 8,
+                        (warp % 4) * 32 + lane // 4 + row * 8 + 1,
+                        lane % 4 * 2,
+                        lane % 4 * 2 + 2,
+                    )
+                )
+                for row in range(4)
+            )
+            with mk.task("acquire_lane_fragments", lane if isolated_acquire else 0):
+                mk.take(done, 0, at=(0, 0), owns=fragment)
+                txl.ptx.tcgen05.fence__after_thread_sync()
+                mk.give(launch, 0, owns=fragment)
+            with mk.task("drain_warp_fragments", 0):
+                if not omit_take:
+                    mk.take(launch, 0, owns=fragment)
+                values = txl.alloc_local((8,), txl.u32)
+                txl.ptx["tcgen05.ld.sync.aligned.16x256b.x1.b32"](
+                    values[0], values[1], values[2], values[3], base
+                )
+                txl.ptx["tcgen05.ld.sync.aligned.16x256b.x1.b32"](
+                    values[4], values[5], values[6], values[7], base + txl.uint32(16 << 16)
+                )
+                txl.ptx.tcgen05.wait__ld.sync.aligned()
+                mk.take(launch, 0, owns=W(out[lane * 8 : lane * 8 + 8]))
+                for i in range(8):
+                    txl.ptx.st.global_.u32(out.ptr_to([lane * 8 + i]), values[i])
+                mk.give(launch, 0, owns=(*fragment, W(out[lane * 8 : lane * 8 + 8])))
+        txl.cuda.cta_sync()
+        with txl.if_(warp == 0), txl.then_():
+            txl.ptx["tcgen05.relinquish_alloc_permit.cta_group::1.sync.aligned"]()
+            txl.ptx["tcgen05.dealloc.cta_group::1.sync.aligned.b32"](base, txl.uint32(32))
+
+    return kernel.func, {"out": np.zeros(256, np.uint32)}
