@@ -16,6 +16,8 @@ from tests.analysis_tools.megacheck.support import (
     cuda_kernel,
     error,
     init_barriers,
+    lane0,
+    read,
 )
 from tirx_harness import megacheck as mk
 
@@ -225,3 +227,62 @@ def test_a_round_after_every_wait_for_the_one_before_is_clean(case):
 @pytest.mark.parametrize("case", [overtaken_case, overtaken_initial_phase_case])
 def test_a_round_may_not_overtake_a_wait_for_the_one_before(case):
     error(check(*case(answers=False)), r"no contribution to it happens after that wait.*\(M-gen\)")
+
+
+def armed_case(*, answers):
+    """Warp 1 waits for round 0, arms round 1 with a standalone expect_tx and copies into `data`; warp 0's arrive
+    completes round 1, after which warp 2 reads `data`. With a slow warp 1 the arrive completes round 1 before the
+    expect_tx: warp 1 misses round 0, and warp 2 reads before the copy. With ``answers`` the arrive waits for the
+    expect_tx."""
+
+    @cuda_kernel(warps=3, grid=1)
+    def kernel(x: txl.Tensor((8,), txl.i32)):
+        pool = txl.smem_pool()
+        data = pool.alloc((8,), txl.i32, align=16)
+        round_bar = txl.MBarrier(pool, 1)
+        armed_bar = txl.MBarrier(pool, 1)
+        seen_bar = txl.MBarrier(pool, 1)
+        pool.commit()
+        init_barriers((round_bar, 1), (armed_bar, 1), (seen_bar, 1))
+        launcher = mk.link()
+        rounds = mk.link(mk.contracts.Mbarrier, round_bar)
+        armed = mk.link(mk.contracts.Mbarrier, armed_bar)
+        seen = mk.link(mk.contracts.Mbarrier, seen_bar)
+        owns = (W(data[:]), R(x[:]))
+        with lane0(0):
+            with mk.task("give", 0):
+                mk.give(rounds, 0, at=(0, 0), owns=())
+            with mk.task("give", 1):
+                mk.take(rounds, 0, at=(0, 0), owns=())
+                mk.take(seen, 0, at=(0, 0), owns=())
+                if answers:
+                    mk.take(armed, 0, at=(0, 0), owns=())
+                spin = txl.local_scalar("int32", init=0)
+                with txl.serial(2000, unroll=False):
+                    txl.assign(spin, spin + 1)
+                mk.give(rounds, 1, at=(0, 1), owns=())
+        with lane0(1), mk.task("copy", 0):
+            mk.take(rounds, 0, at=(0, 0), owns=())
+            mk.take(launcher, 0, owns=owns)
+            mk.arm(rounds, 1, at=(0, 1), tx=32)
+            if answers:
+                mk.give(armed, 0, at=(0, 0), owns=())
+            txl.ptx["cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes"](
+                data.ptr_to([0]), x.ptr_to([0]), txl.uint32(32), round_bar.ptr_to([0])
+            )
+            mk.give(rounds, 1, at=(0, 1), owns=owns, completion="target")
+        with lane0(2), mk.task("read", 0):
+            mk.take(rounds, 0, at=(0, 0), owns=())
+            mk.give(seen, 0, at=(0, 0), owns=())
+            mk.take(rounds, 1, at=(0, 1), owns=owns)
+            read(data, 0)
+
+    return kernel.func, {"x": np.zeros(8, np.int32)}
+
+
+def test_a_round_whose_arrive_follows_its_expect_tx_is_clean():
+    clean(check(*armed_case(answers=True)))
+
+
+def test_a_round_may_not_complete_before_its_expect_tx():
+    error(check(*armed_case(answers=False)), r"before the expect_tx of warp 1.*\(M-gen\)")

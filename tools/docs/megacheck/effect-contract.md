@@ -204,7 +204,7 @@ The engine guarantees:
    bytes another partition wrote in the same round, the reader is delivered first; partitions have no other causal
    edge within a round.
 2. A closing point is delivered after every effect it covers:
-   - `GenClosed`: every `Arrive` of the generation and every `AsyncDone` that completes to it;
+   - `GenClosed`: every `Arrive` and `ExpectTx` of the generation and every `AsyncDone` that completes to it;
    - `AsyncDone`: every `Access` of that side of the operation;
    - `AgentEnd`: every effect of the agent;
    - `AllocEnd`: every effect on the allocation;
@@ -221,7 +221,8 @@ The checker may assume:
   has been delivered;
 - when generation g+1 of an mbarrier or cluster barrier closes, every wait for generation g has been delivered. The
   checker uses this to reclaim generation g's state and to judge, when generation g+1 of an mbarrier closes, that
-  each wait for generation g happens before some contribution to g+1 (M-gen); it never derives order from it;
+  each wait for generation g happens before some contribution to g+1, and each standalone `ExpectTx` of g+1 before
+  some arrival of it (M-gen); it never derives order from it;
 - the writes of one declared word, in delivery order, are in coherence order; a wait names the writes it accepts by
   `WriteRef`, not by number.
 

@@ -249,7 +249,7 @@ impl LaunchState {
     /// targets' landings are delivered.
     pub(crate) fn payload_contribution(&self, token: &AsyncTokenId, barrier: PhysicalBarrierId, generation: u64) -> Result<(), CheckFailure> {
         self.generation_for_cta(barrier.target_global_cta_id())
-            .mbarrier_completion(&Issue::Payload(*token), [(barrier, generation)])
+            .mbarrier_completion(&Issue::Payload(*token), [(barrier, generation)], false)
             .map_err(|e| self.diagnostics.error(e))
     }
 
@@ -367,7 +367,9 @@ impl LaunchState {
     fn action_contribution(&self, action: &PhysicalCompletionAction) -> Result<(), CheckFailure> {
         let issue = Issue::Action(action.id());
         let mut order = self.generation_for_cta(action.barrier_id().target_global_cta_id());
-        order.mbarrier_completion(&issue, [(action.barrier_id(), action.generation())]).map_err(|e| self.diagnostics.error(e))?;
+        order
+            .mbarrier_completion(&issue, [(action.barrier_id(), action.generation())], action.arrivals > 0)
+            .map_err(|e| self.diagnostics.error(e))?;
         order.completion_landed(&issue);
         Ok(())
     }

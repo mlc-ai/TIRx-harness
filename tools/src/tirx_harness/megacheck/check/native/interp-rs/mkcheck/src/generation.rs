@@ -10,7 +10,8 @@
 //!   wait acquires the generation it consumes in every schedule (a parity
 //!   wait also passes while the preceding generation is pending); and every
 //!   wait that consumed generation g happens before some contribution to
-//!   generation g+1, so g+1 cannot close before the wait returns;
+//!   generation g+1, and every standalone expect-tx of a generation before
+//!   some arrival of it, so g+1 cannot close before the wait returns;
 //! - named barrier: every contribution to generation g happens before every
 //!   contribution to generation g+1.
 //!
@@ -86,21 +87,45 @@ struct MbarrierGeneration {
     /// contribution to this one follows.
     waited: Vec<u64>,
     joined: Vec<u64>,
+    /// Per slot, the slot's latest standalone expect_tx of this generation, and its latest event that some arrival (not
+    /// a transaction's completion) of it follows.
+    expected: Vec<u64>,
+    arrived: Vec<u64>,
     closed: bool,
 }
 
 impl MbarrierGeneration {
-    /// This generation closed, and a wait that observed the one before it precedes none of its contributions: a
-    /// slower wait would find this generation complete too, whose parity is the other one.
-    fn check_not_overtaken(&self, barrier: PhysicalBarrierId, generation: u64, base: usize) -> Result<(), String> {
-        let late = self.waited.iter().zip(&self.joined).position(|(wait, joined)| wait > joined);
-        match late.filter(|_| self.closed) {
-            None => Ok(()),
-            Some(slot) => Err(format!(
-                "mbarrier {barrier:?} generation {generation} can complete before the wait of warp {} that observed the phase before it returns: no contribution to it happens after that wait, which then misses its phase (M-gen)",
-                base + slot
-            )),
+    /// This generation closed, so in every schedule it closes after
+    /// - the waits that observed the one before it: each precedes one of its contributions (a slower wait would find
+    ///   this generation complete too, whose parity is the other one);
+    /// - its standalone expect_txs: each precedes one of its arrivals (without the bytes it expects, the arrivals
+    ///   alone complete the generation).
+    fn check_closed(&self, barrier: PhysicalBarrierId, generation: u64, base: usize) -> Result<(), String> {
+        if !self.closed {
+            return Ok(());
         }
+        let late = |events: &[u64], known: &[u64]| {
+            (0..events.len()).find(|&slot| events[slot] > known.get(slot).copied().unwrap_or(0)).map(|slot| base + slot)
+        };
+        if let Some(warp) = late(&self.waited, &self.joined) {
+            return Err(format!(
+                "mbarrier {barrier:?} generation {generation} can complete before the wait of warp {warp} that observed the phase before it returns: no contribution to it happens after that wait, which then misses its phase (M-gen)"
+            ));
+        }
+        if let Some(warp) = late(&self.expected, &self.arrived) {
+            return Err(format!(
+                "mbarrier {barrier:?} generation {generation} can complete before the expect_tx of warp {warp}: no arrival of the generation happens after it, so its arrivals can complete the generation without the bytes it expects (M-gen)"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Each of `known` raised to `clock`'s.
+fn raise(known: &mut Vec<u64>, clock: &Clock) {
+    known.resize(clock.half(), 0);
+    for (mine, theirs) in known.iter_mut().zip(&clock.0) {
+        *mine = (*mine).max(*theirs);
     }
 }
 
@@ -266,11 +291,7 @@ impl GenerationOrder {
     ) -> Result<(), String> {
         let state = self.mbarriers.entry(barrier).or_default();
         state.first.get_or_insert(generation);
-        let joined = &mut state.generations.entry(generation).or_default().joined;
-        joined.resize(clock.half(), 0);
-        for (mine, theirs) in joined.iter_mut().zip(&clock.0) {
-            *mine = (*mine).max(*theirs);
-        }
+        raise(&mut state.generations.entry(generation).or_default().joined, clock);
         let Some(prior) = generation.checked_sub(1) else {
             return Ok(());
         };
@@ -320,6 +341,7 @@ impl GenerationOrder {
         let _cost = super::prof::scope(super::prof::Term::Generation);
         let clock = self.event(warp)?;
         self.check_mbarrier(barrier, generation, &clock, what)?;
+        self.arrived(barrier, generation, &clock);
         self.release_mbarrier(barrier, generation, class, &clock);
         Ok(())
     }
@@ -328,7 +350,16 @@ impl GenerationOrder {
     pub(super) fn mbarrier_expect_tx(&mut self, barrier: PhysicalBarrierId, generation: u64, warp: usize) -> Result<(), String> {
         let _cost = super::prof::scope(super::prof::Term::Generation);
         let clock = self.event(warp)?;
-        self.check_mbarrier(barrier, generation, &clock, "mbarrier.expect_tx")
+        let slot = self.slot(warp)?;
+        self.check_mbarrier(barrier, generation, &clock, "mbarrier.expect_tx")?;
+        let expected = &mut self.mbarriers.entry(barrier).or_default().generations.entry(generation).or_default().expected;
+        expected.resize(clock.half(), 0);
+        expected[slot] = clock.0[slot];
+        Ok(())
+    }
+
+    fn arrived(&mut self, barrier: PhysicalBarrierId, generation: u64, clock: &Clock) {
+        raise(&mut self.mbarriers.entry(barrier).or_default().generations.entry(generation).or_default().arrived, clock);
     }
 
     /// The generation is known only when the completion lands
@@ -344,10 +375,12 @@ impl GenerationOrder {
         Ok(())
     }
 
+    /// `arrives`: it is an arrival on its targets, not a transaction's bytes.
     pub(super) fn mbarrier_completion(
         &mut self,
         issue: &Issue,
         targets: impl IntoIterator<Item = (PhysicalBarrierId, u64)>,
+        arrives: bool,
     ) -> Result<(), String> {
         let _cost = super::prof::scope(super::prof::Term::Generation);
         let (clock, slot, position, ordered) = self
@@ -357,6 +390,9 @@ impl GenerationOrder {
             .ok_or_else(|| format!("asynchronous completion {issue:?} has no observed issue"))?;
         for (barrier, generation) in targets {
             self.check_mbarrier(barrier, generation, &clock, "asynchronous completion")?;
+            if arrives {
+                self.arrived(barrier, generation, &clock);
+            }
             self.release_mbarrier(barrier, generation, ASYNC, &clock);
             let state = self.mbarriers.entry(barrier).or_default();
             if let Some(record) = state.generations.get_mut(&generation) {
@@ -421,9 +457,8 @@ impl GenerationOrder {
         let record = generations.entry(next).or_default();
         record.closed |= retired;
         record.waited.resize(clock.half(), 0);
-        record.joined.resize(clock.half(), 0);
         record.waited[slot] = clock.0[slot];
-        record.check_not_overtaken(barrier, next, self.base)
+        record.check_closed(barrier, next, self.base)
     }
 
     pub(super) fn mbarrier_closed(&mut self, barrier: PhysicalBarrierId, generation: u64) -> Result<(), String> {
@@ -432,7 +467,7 @@ impl GenerationOrder {
             return Ok(());
         };
         record.closed = true;
-        record.check_not_overtaken(barrier, generation, self.base)
+        record.check_closed(barrier, generation, self.base)
     }
 
     /// The generation a parity wait that consumed `generation` consumes in every schedule (None: the initial
