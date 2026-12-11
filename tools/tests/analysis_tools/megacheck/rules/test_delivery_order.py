@@ -3239,3 +3239,47 @@ def test_a_link_give_of_a_share_another_lane_retakes_in_every_order(ordered, ord
             *_link_give_of_a_share_another_lane_retakes(ordered),
             r"does not happen after its take by warp 0|W needs every share|cannot be supplied by the Launcher",
         )
+
+
+def _link_give_of_bytes_another_lane_takes_too(ordered, stop):
+    """Task "b": warp 1 takes R(x[0:16]) and gives it on a link; warp 0 takes R(x[0:stop]) at a marker of its own and
+    reads. Warp 3 takes W(x[0:16]) from the link and writes. Warp 1's give follows warp 0's read with ``ordered``."""
+
+    @cuda_kernel(warps=4, grid=1)
+    def kernel(x: txl.Tensor((32,), txl.i32)):
+        warp = txl.warp_id()
+        pool = txl.smem_pool()
+        done = txl.MBarrier(pool, 1)
+        pool.commit()
+        init_barriers((done, 1))
+        launch = mk.link()
+        out = mk.link(mk.contracts.Mbarrier, done)
+        with txl.if_(warp < 2), txl.then_(), mk.task("b"):
+            with lane0(1):
+                mk.take(launch, 1, owns=R(x[0:16]))
+            with lane0(0):
+                mk.take(launch, 2, owns=R(x[0:stop]))
+                value = txl.local_scalar(txl.i32)
+                txl.ptx.ld.global_.s32(value, x.ptr_to([0]))
+            if ordered:
+                txl.ptx.bar.sync(txl.uint32(1), txl.uint32(64))
+            with lane0(1):
+                mk.give(out, 0, at=(0, 0), owns=R(x[0:16]))
+        with lane0(3), mk.task("c"):
+            mk.take(out, 0, at=(0, 0), owns=W(x[0:16]))
+            txl.ptx.st.global_.s32(x.ptr_to([0]), txl.int32(1))
+
+    return kernel.func, dict(x=np.zeros(32, np.int32))
+
+
+@pytest.mark.parametrize("stop", [8, 16, 32])
+@pytest.mark.parametrize("ordered", [True, False])
+def test_a_link_give_of_bytes_another_lane_takes_too_in_every_order(ordered, stop, order):
+    """C4: the bytes warp 0's take shares with warp 1's are one share, also when its take names more or fewer bytes."""
+    if ordered:
+        assert_clean(*_link_give_of_bytes_another_lane_takes_too(ordered, stop))
+    else:
+        assert_error(
+            *_link_give_of_bytes_another_lane_takes_too(ordered, stop),
+            r"does not happen after (its take|the read of .*) by warp 0|W needs every share|cannot be supplied by the Launcher|no permission covers",
+        )

@@ -70,7 +70,7 @@ impl Instance {
         take.is_none_or(|stamps| self.take_ordered(stamps, p))
     }
 
-    fn after_give(&self, givers: &[Arc<Snapshot>], p: Participant) -> bool {
+    pub(super) fn after_give(&self, givers: &[Arc<Snapshot>], p: Participant) -> bool {
         givers.iter().any(|g| g.me == p || self.clocks[p as usize].get(g.me, p) >= g.clock.own)
     }
 

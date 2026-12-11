@@ -247,6 +247,18 @@ impl LaunchState {
                 let mut absorbed = Vec::new();
                 let mut from_root = SpanSet::default();
                 let mut waiting = Vec::new();
+                // The bytes the instance holds a share of join it, the others are a share of their own (C4).
+                let pieces = pieces
+                    .into_iter()
+                    .flat_map(|piece| {
+                        let held = instance.held(piece.kind, &piece.spans);
+                        let fresh = piece.spans.difference(&held);
+                        match held.is_empty() || fresh.is_empty() {
+                            true => vec![piece],
+                            false => vec![Piece { spans: held, ..piece.clone() }, Piece { spans: fresh, ..piece }],
+                        }
+                    })
+                    .collect::<Vec<_>>();
                 for piece in pieces {
                     let lanes = piece.lanes.and(mask);
                     let takers = lanes.into_iter().map(|lane| (warp, lane as u8)).collect::<Vec<_>>();

@@ -713,6 +713,15 @@ impl Instance {
         })
     }
 
+    /// The bytes of `spans` the instance holds a share of, of the shared `kind`.
+    pub(crate) fn held(&self, kind: PermKind, spans: &SpanSet) -> SpanSet {
+        if kind == PermKind::Write {
+            return SpanSet::default();
+        }
+        let holds = self.holds.overlapping_set(spans).into_iter().map(|slot| self.holds.get(slot)).filter(|hold| hold.kind == kind);
+        SpanSet::union_all(holds.map(|hold| hold.spans.intersection(spans)).collect::<Vec<_>>().iter())
+    }
+
     /// C4: a take that minted nothing joins the instance's share of its bytes (one share however many of its threads
     /// take it), whether the root or returns supplied it: its release then answers for this take too (C3), and the
     /// joining lanes' own requirements (`NewHold::proxy`, `prefenced`) bind their accesses. False when the instance's
@@ -727,7 +736,8 @@ impl Instance {
             .into_iter()
             .filter(|&slot| {
                 let h = self.holds.get(slot);
-                (h.root.is_some() || h.take.is_some()) && h.kind == hold.kind && h.giving.is_none() && h.spans.overlaps_set(&hold.spans)
+                let gave = h.giving.as_ref().is_some_and(|(_, givers)| stamps.iter().any(|t| self.after_give(givers, t.p)));
+                (h.root.is_some() || h.take.is_some()) && h.kind == hold.kind && !gave && h.spans.overlaps_set(&hold.spans)
             })
             .collect::<Vec<_>>();
         let covered = SpanSet::union_all(slots.iter().map(|&slot| &self.holds.get(slot).spans));
