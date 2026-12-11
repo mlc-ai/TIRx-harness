@@ -297,6 +297,8 @@ pub(super) struct Instance {
     give_after: HashMap<u64, Vec<(SpanSet, Vec<u64>)>>,
     moved: HashMap<u64, Vec<u64>>,
     released_givers: HashMap<u64, Vec<Arc<Snapshot>>>,
+    /// Per hold id, what link gives released of its share: the bytes and the givers (`retook`).
+    link_gives: HashMap<u64, Vec<(SpanSet, Arc<Vec<Arc<Snapshot>>>)>>,
     /// Every exit of a lane, in delivery order of its warp (`exit_snapshot`).
     exits: HashMap<Participant, Vec<Exit>>,
     /// Per handoff, the bytes a link give named that the instance did not hold yet (`note_uncovered`).
@@ -484,6 +486,7 @@ impl Instance {
             warps: Vec::new(),
             prejoin: HashMap::default(),
             launcher_returns: Returns::default(),
+            link_gives: HashMap::default(),
             tcgen_waiting: HashMap::default(),
         }
     }

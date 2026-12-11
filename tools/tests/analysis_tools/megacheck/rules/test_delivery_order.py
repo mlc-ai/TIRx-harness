@@ -3190,3 +3190,52 @@ def test_a_retake_by_a_lane_that_gives_later_in_every_order(order):
     """A share minted while another lane's give of the instance's share is unplaced stays held only if the taking
     lanes gave into it already (`giving_root_shares` per lane): warp 1's retake is released by its own give."""
     assert_clean(*_retake_by_a_lane_that_gives_later())
+
+
+def _link_give_of_a_share_another_lane_retakes(ordered):
+    """Warp 0 reads `x` in Task "a" and returns it. Warps 0 and 1 jointly take R(x) in Task "b", and warp 1 gives it
+    on a link, from which warp 3 takes W and writes. Unless ``ordered``, nothing orders warp 1's give after warp 0."""
+
+    @cuda_kernel(warps=4, grid=1)
+    def kernel(x: txl.Tensor((32,), txl.i32)):
+        warp, lane = txl.warp_id(), txl.lane_id()
+        pool = txl.smem_pool()
+        done = txl.MBarrier(pool, 1)
+        pool.commit()
+        init_barriers((done, 1))
+        launch = mk.link()
+        out = mk.link(mk.contracts.Mbarrier, done)
+        with lane0(0), mk.task("a"):
+            mk.take(launch, 0, owns=R(x[:]))
+            value = txl.local_scalar(txl.i32)
+            txl.ptx.ld.global_.s32(value, x.ptr_to([0]))
+            mk.give(launch, 0, owns=R(x[:]))
+        with txl.if_(warp < 2), txl.then_(), mk.task("b"):
+            with lane0(0):
+                _spin(50)
+            with txl.if_(lane == 0), txl.then_():
+                mk.take(launch, 1, owns=R(x[:]))
+            if ordered:
+                txl.ptx.bar.sync(txl.uint32(1), txl.uint32(64))
+            with lane0(1):
+                mk.give(out, 0, at=(0, 0), owns=R(x[:]))
+        with lane0(3):
+            _spin(3000)
+            with mk.task("c"):
+                mk.take(out, 0, at=(0, 0), owns=W(x[:]))
+                txl.ptx.st.global_.s32(x.ptr_to([0]), txl.int32(1))
+
+    return kernel.func, dict(x=np.zeros(32, np.int32))
+
+
+@pytest.mark.parametrize("ordered", [True, False])
+def test_a_link_give_of_a_share_another_lane_retakes_in_every_order(ordered, order):
+    """C3: warp 1's give releases the instance's one share, warp 0's take of it included, also when the give is
+    delivered and released before that take (`link_gives`)."""
+    if ordered:
+        assert_clean(*_link_give_of_a_share_another_lane_retakes(ordered))
+    else:
+        assert_error(
+            *_link_give_of_a_share_another_lane_retakes(ordered),
+            r"does not happen after its take by warp 0|W needs every share|cannot be supplied by the Launcher",
+        )

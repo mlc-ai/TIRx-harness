@@ -650,17 +650,11 @@ impl Instance {
                 unique.push(take);
             }
         }
-        for (stamps, key, launcher, returned) in unique {
-            // A same-thread Launcher retake acquires nothing from another thread: the bytes' history travels with
-            // them, so a completion captured at an earlier issue still follows it.
-            let after_take = |g: &Arc<Snapshot>| {
-                returned.as_ref().is_some_and(|givers| self.returned(givers, g.me))
-                    || (g.releases || g.captured)
-                        && (((!g.captured || *launcher) && key.is_some_and(|key| self.took(&[key], g.me)))
-                            || stamps.iter().any(|t| g.after(*t)))
-            };
-            let ok = if every { givers.iter().all(after_take) } else { givers.iter().any(after_take) };
+        for take in unique {
+            let follows = |g: &Arc<Snapshot>| self.follows_take(g, take);
+            let ok = if every { givers.iter().all(follows) } else { givers.iter().any(follows) };
             if !ok {
+                let (stamps, ..) = take;
                 let mut names = givers.iter().map(|g| self.name(g.me)).collect::<Vec<_>>();
                 names.dedup();
                 return Err(Fault::Error(format!(
@@ -674,6 +668,15 @@ impl Instance {
             }
         }
         Ok(warnings)
+    }
+
+    /// The give of `g` follows `take`.
+    pub(super) fn follows_take(&self, g: &Snapshot, (stamps, key, launcher, returned): &TakeGroup) -> bool {
+        // A same-thread Launcher retake acquires nothing from another thread: the bytes' history travels with
+        // them, so a completion captured at an earlier issue still follows it.
+        returned.as_ref().is_some_and(|givers| self.returned(givers, g.me))
+            || (g.releases || g.captured)
+                && (((!g.captured || *launcher) && key.is_some_and(|key| self.took(&[key], g.me))) || stamps.iter().any(|t| g.after(*t)))
     }
 
     /// A give to the launch releases at once, so every access and take of the
@@ -1146,6 +1149,10 @@ impl Instance {
             }
         }
         let takes = takes.into_iter().map(|(take, _)| take).collect::<Vec<_>>();
+        let giving = Arc::new(givers.clone());
+        for (id, bytes, ..) in parts.iter().filter(|part| part.4 != PermKind::Write) {
+            self.link_gives.entry(*id).or_default().push((bytes.clone(), Arc::clone(&giving)));
+        }
         self.released(parts, &givers, coverage);
         // The handoff's givers are its own: a give of it whose giving warp reaches it later still has every one
         // (whether that warp's give was delivered before this release decides nothing).

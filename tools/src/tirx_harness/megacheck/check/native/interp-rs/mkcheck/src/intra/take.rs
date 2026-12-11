@@ -617,6 +617,22 @@ impl Instance {
             let slots = self.holds.with_ids(ids);
             let mut stamps = self.lane_stamps(&self.seed_sets[*shared], warp, lanes);
             stamps.retain(|t| self.returned(givers, t.p));
+            let early = |released: &SpanSet, g: Option<Participant>| {
+                Fault::Error(format!(
+                    "the give of {} in {} by {} does not happen after its take by {}, which took a return of its own back (C3)",
+                    released.intersection(bytes),
+                    self.label,
+                    g.map_or_else(String::new, |g| self.name(g)),
+                    self.name(stamps[0].p)
+                ))
+            };
+            // The take's shares link gives released already, judged as the release does (`check_release`).
+            let retake = (stamps.clone(), None, true, Some(Arc::clone(givers)));
+            for (released, giving) in ids.iter().filter_map(|id| self.link_gives.get(id)).flatten() {
+                if released.overlaps_set(bytes) && !giving.iter().any(|g| self.follows_take(g, &retake)) {
+                    return Err(early(released, giving.first().map(|g| g.me)));
+                }
+            }
             // The instance's returns delivered already and not before these lanes' take: not after it either.
             let after = |points: &[(Participant, u32)], t: &Stamp| points.iter().any(|&(g, own)| g == t.p || self.clocks[t.p as usize].get(g, t.p) >= own);
             for slot in bytes.hulls().flat_map(|span| self.launcher_returns.index.overlapping(&span)) {
@@ -625,13 +641,7 @@ impl Instance {
                     continue;
                 }
                 if let Some(&(g, _)) = points.iter().find(|&&(g, _)| !self.returned(givers, g)) {
-                    return Err(Fault::Error(format!(
-                        "the give of {} in {} by {} does not happen after its take by {}, which took a return of its own back (C3)",
-                        released.intersection(bytes),
-                        self.label,
-                        self.name(g),
-                        self.name(stamps[0].p)
-                    )));
+                    return Err(early(released, Some(g)));
                 }
             }
             for slot in slots {
