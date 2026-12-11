@@ -6,6 +6,7 @@ no internal race, and every permission that moves between instances moves throug
 the engine's effects only ([effect-contract.md](effect-contract.md)); what each link contract promises is in
 [impl-contracts.md](impl-contracts.md); the rules' tests are under `tools/tests/analysis_tools/megacheck/` (§6 counterexamples:
 `tools/tests/analysis_tools/megacheck/rules/test_rules.py`). The code is `tools/src/tirx_harness/megacheck/check/native/interp-rs/mkcheck/src/` (§7).
+The Lean proof behind the share ledger, and what it does not cover, is in [lean/README.md](lean/README.md).
 
 The checker never changes the schedule and never adds synchronization. Its conclusions hold for the executed path,
 and do not depend on the order in which the engine delivers the effects (§5).
