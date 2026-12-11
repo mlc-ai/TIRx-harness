@@ -14,12 +14,12 @@ TIRx Harness provides compiler analysis through the
 `tirx_harness` Python package. Four CPU tools share the same TIRx execution model:
 **NumSim** enables numerical iteration without GPU access, **Synccheck** checks
 synchronization before GPU execution, **Racecheck** checks memory-access
-ordering, and **MegaCheck** checks a kernel decomposed into tasks for data
+ordering, and **MegaVerify** checks a kernel decomposed into tasks for data
 races, deadlocks and wrong values. Each consumes a
 kernel and concrete inputs, so an agent can investigate a candidate before
 running it on a GPU. The package also exports generated-code inspection.
 
-NumSim, Synccheck, Racecheck, and MegaCheck run on the CPU. See the
+NumSim, Synccheck, Racecheck, and MegaVerify run on the CPU. See the
 [installation guide](../installation.md#install-python-packages) to get started.
 The [Python API reference](../api/index.md) provides generated signatures,
 defaults, and return types for these tools.
@@ -283,9 +283,9 @@ the accesses selected by this invocation. Alternate inputs, ordinary-memory
 values, atomic return orders, and the different control-flow paths or addresses
 they might select are not enumerated.
 
-## MegaCheck
+## MegaVerify
 
-**When to use it.** Run MegaCheck as a CPU precheck before submitting a
+**When to use it.** Run MegaVerify as a CPU precheck before submitting a
 candidate to the GPU. It checks a kernel decomposed in its source: each piece of
 work becomes a task, and each synchronization between tasks becomes a data
 transfer on a link, whose contract states how that form of synchronization
@@ -313,7 +313,7 @@ results or hand out work.
 **Mechanism.** In the source, a task is a `with mk.task(...)` block, a link is
 `mk.link(contract, ...)`, and a data transfer on it is a `mk.give` where the
 producer signals and a `mk.take` where the consumer waits, each naming the data
-handed over. MegaCheck runs one launch on the CPU and checks each task and each
+handed over. MegaVerify runs one launch on the CPU and checks each task and each
 link on its own: every access lies in data its task holds, a task has no
 internal race, every take is ended by the give it pairs with, and each use of a
 contract meets its conditions, such as the arrival count. Each give and take
@@ -321,7 +321,7 @@ then lowers to the instructions of its contract, so the deployed kernel keeps
 its original synchronization and no checking code.
 
 **API:** `check(kernel, inputs=None, *, num_sm=None)` from
-`tirx_harness.megacheck.check` returns an `MkCheckReport`. `num_sm` is the
+`tirx_harness.megaverify.check` returns an `MkCheckReport`. `num_sm` is the
 number of SMs the launch runs on; `None` runs every CTA at once.
 
 The kernel must be decomposed. For example, the vector-add kernel as one task,
@@ -331,9 +331,9 @@ end:
 ```python
 import numpy as np
 import tirx_kernels.tirx_lite as txl
-from tirx_harness import megacheck as mk
-from tirx_harness.megacheck.check import check
-from tirx_harness.megacheck.permission import R, W
+from tirx_harness import megaverify as mk
+from tirx_harness.megaverify.check import check
+from tirx_harness.megaverify.permission import R, W
 
 
 @txl.kernel()
@@ -368,24 +368,24 @@ report.print()
 report.require_clean()
 ```
 
-Save this as `check_megacheck.py` and run `python check_megacheck.py`.
+Save this as `check_megaverify.py` and run `python check_megaverify.py`.
 Without the `cta_sync`, the check reports that the give does not happen after
 the other lanes' writes.
 
 The arguments and the report interface are described in
 [Checker API](#checker-api); tasks, links, permissions and contracts in the
-[MegaCheck API](../api/megacheck.md). The 95 kernels of
+[MegaVerify API](../api/megaverify.md). The 95 kernels of
 [MegaVerify_examples](https://github.com/mlc-ai/MegaVerify_examples) are worked
 examples, such as a two-stage reduction whose stages hand over partial sums
 through a counter in global memory (`examples/reduce.py`).
 
 **Limitations.** The check covers the paths of the kernel that the given inputs
-select; choose inputs that together reach every path. A construct MegaCheck does
+select; choose inputs that together reach every path. A construct MegaVerify does
 not support yet makes the verdict `incomplete`, naming it.
 
 ## Checker API
 
-Synccheck, Racecheck, and MegaCheck share these public parameters:
+Synccheck, Racecheck, and MegaVerify share these public parameters:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -405,7 +405,7 @@ shape, strides, dtype, and swizzle parameters.
 | `.print()` | Human-readable findings and available source context. |
 | `.require_clean()` | Raise unless the verdict is `clean`. |
 
-MegaCheck's report has the same interface; its verdict is `clean`,
+MegaVerify's report has the same interface; its verdict is `clean`,
 `incomplete`, or `error`.
 
 A verdict covers the supplied specialization, launch, and inputs. The public

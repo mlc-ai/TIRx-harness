@@ -24,11 +24,11 @@ myst_heading_anchors = 5
 # Read source without importing the harness or its native dependencies. The
 # reference pages select user-facing objects instead of publishing every module.
 autoapi_dirs = [str(Path(__file__).resolve().parents[1] / "tools/src/tirx_harness")]
-# MegaCheck's lowering and interpreter read marker names that autoapi cannot
+# MegaVerify's lowering and interpreter read marker names that autoapi cannot
 # resolve; the reference page documents neither.
 autoapi_ignore = [
-    "*/tirx_harness/megacheck/lowering.py",
-    "*/tirx_harness/megacheck/check/interp/*",
+    "*/tirx_harness/megaverify/lowering.py",
+    "*/tirx_harness/megaverify/check/interp/*",
 ]
 autoapi_generate_api_docs = False
 autoapi_add_toctree_entry = False
