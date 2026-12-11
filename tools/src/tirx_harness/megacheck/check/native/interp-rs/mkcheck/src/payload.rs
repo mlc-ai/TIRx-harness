@@ -245,6 +245,14 @@ impl LaunchState {
         }
     }
 
+    /// The payload landed on one of its targets: a contribution to that generation, which may close before the other
+    /// targets' landings are delivered.
+    pub(crate) fn payload_contribution(&self, token: &AsyncTokenId, barrier: PhysicalBarrierId, generation: u64) -> Result<(), CheckFailure> {
+        self.generation_for_cta(barrier.target_global_cta_id())
+            .mbarrier_completion(&Issue::Payload(*token), [(barrier, generation)])
+            .map_err(|e| self.diagnostics.error(e))
+    }
+
     pub(crate) fn payload_completion(&self, token: &AsyncTokenId, landed: &[(PhysicalBarrierId, u64, bool)]) -> Result<(), CheckFailure> {
         let Some(record) = self.payloads.stripe(token).remove(token) else {
             return Err(self.diagnostics.incomplete("completion of an unobserved asynchronous payload"));
@@ -253,7 +261,8 @@ impl LaunchState {
             .iter()
             .map(|&(barrier, generation, completed)| Landing { barrier, generation, completed })
             .collect::<Vec<_>>();
-        self.land_payload(&record, Issue::Payload(*token), &landed)?;
+        self.generation(record.warp).completion_landed(&Issue::Payload(*token));
+        self.land_payload(&record, &landed)?;
         for landing in &landed {
             if landing.completed {
                 self.complete(landing.binding())?;
@@ -262,12 +271,7 @@ impl LaunchState {
         Ok(())
     }
 
-    fn land_payload(&self, record: &PayloadRecord, issue: Issue, landed: &[Landing]) -> Result<(), CheckFailure> {
-        if let Some(first) = landed.first() {
-            self.generation_for_cta(first.barrier.target_global_cta_id())
-                .mbarrier_completion(&issue, landed.iter().map(|landing| (landing.barrier, landing.generation)))
-                .map_err(|e| self.diagnostics.error(e))?;
-        }
+    fn land_payload(&self, record: &PayloadRecord, landed: &[Landing]) -> Result<(), CheckFailure> {
         for (entry, actor, epoch) in &record.lanes {
             let mut instance = events::lock_completion(&entry.instance);
             instance.async_complete(*actor, None, Some(*epoch));
@@ -360,18 +364,25 @@ impl LaunchState {
         }
     }
 
+    fn action_contribution(&self, action: &PhysicalCompletionAction) -> Result<(), CheckFailure> {
+        let issue = Issue::Action(action.id());
+        let mut order = self.generation_for_cta(action.barrier_id().target_global_cta_id());
+        order.mbarrier_completion(&issue, [(action.barrier_id(), action.generation())]).map_err(|e| self.diagnostics.error(e))?;
+        order.completion_landed(&issue);
+        Ok(())
+    }
+
     pub(crate) fn physical_completion(&self, action: &PhysicalCompletionAction, completes: bool) -> Result<(), CheckFailure> {
         let barrier = action.barrier_id();
         let b = SyncObject::Mbarrier(barrier);
         let generation = action.generation();
         let explicit = self.explicit_tx.stripe(&action.id()).remove(&action.id());
         if let Some(record) = explicit {
-            self.land_payload(&record, Issue::Action(action.id()), &[Landing { barrier, generation, completed: completes }])?;
+            self.action_contribution(action)?;
+            self.land_payload(&record, &[Landing { barrier, generation, completed: completes }])?;
         }
         if let Some(record) = self.commits.stripe(&action.id()).remove(&action.id()) {
-            self.generation_for_cta(barrier.target_global_cta_id())
-                .mbarrier_completion(&Issue::Action(action.id()), [(barrier, generation)])
-                .map_err(|e| self.diagnostics.error(e))?;
+            self.action_contribution(action)?;
             for &(actor, through) in &record.lifetime {
                 self.lifetime_for_cta(barrier.target_global_cta_id()).completed(barrier, generation, actor, through);
             }
@@ -384,7 +395,7 @@ impl LaunchState {
         }
         self.record_arrivals(b, generation, action.arrivals, completes)?;
         if completes {
-            self.complete((b, generation))?;
+            self.phase_completed(barrier, generation)?;
         }
         Ok(())
     }

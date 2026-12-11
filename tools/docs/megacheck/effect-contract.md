@@ -220,7 +220,8 @@ The checker may assume:
 - a warp's state advances by seq; when a contribution to generation g arrives, every contribution to generation g−1
   has been delivered;
 - when generation g+1 of an mbarrier or cluster barrier closes, every wait for generation g has been delivered. The
-  checker uses this only to reclaim generation g's state, never to derive order;
+  checker uses this to reclaim generation g's state and to judge, when generation g+1 of an mbarrier closes, that
+  each wait for generation g happens before some contribution to g+1 (M-gen); it never derives order from it;
 - the writes of one declared word, in delivery order, are in coherence order; a wait names the writes it accepts by
   `WriteRef`, not by number.
 

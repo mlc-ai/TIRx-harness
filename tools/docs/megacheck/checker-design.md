@@ -277,9 +277,10 @@ publishes what the warp observed plus what it ordered up to its last cluster-sco
 
 - M-gen: every arrival, `expect_tx` and asynchronous completion of mbarrier generation g happens after some wait that
   consumed generation g-1, so the program, not the schedule, fixes which generation it joins. Every contribution to a
-  named barrier's generation g is ordered after every contribution to g-1. Generations more than 8 behind the newest
-  are no longer checked. A parity wait acquires the latest generation h ≤ g of its parity whose h-1 completed before
-  it.
+  named barrier's generation g is ordered after every contribution to g-1. When mbarrier generation g closes, every
+  wait that observed g-1 (the initial phase, for g = 0) happens before some contribution to g, so g cannot close while
+  the wait still runs. Generations more than 8 behind the newest are no longer checked. A parity wait acquires the
+  latest generation h ≤ g of its parity whose h-1 completed before it.
 - M-link: inside a Task every mbarrier arrive, wait, `expect_tx`, `tcgen05.commit` and `cp.async.mbarrier.arrive`
   is part of a link operation (`mk.give`/`mk.take`); a raw one is an error. A relaxed `complete_tx` orders nothing
   and belongs to its lane's next target give (§3.4). A raw mbarrier wait outside every link operation orders the
@@ -291,8 +292,9 @@ publishes what the warp observed plus what it ordered up to its last cluster-sco
   first.
 - M-init: another warp of the CTA uses an mbarrier only after its initialization is ordered before it; another CTA
   only after `fence.mbarrier_init` and a cluster barrier.
-- M-pos, M-first: a take finds only the occurrence bound to its own wait's generation; the givers' accesses must be
-  released by arrivals on the barrier the take waits on.
+- M-pos, M-first: a take finds only the occurrence bound to its own wait's generation, which the wait must consume in
+  every schedule (the h of M-gen is g itself); the givers' accesses must be released by arrivals on the barrier the
+  take waits on.
 - M-scope: a relaxed arrival hands over only Tensor Memory; a shared-CTA release hands over only the giving CTA's
   shared memory or Tensor Memory; a wait without acquire takes only Tensor Memory. A cross-CTA give or wait at
   `.cta` scope is accepted with the W-scope warning.

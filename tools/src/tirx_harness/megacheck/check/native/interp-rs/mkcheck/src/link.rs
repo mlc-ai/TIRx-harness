@@ -473,6 +473,7 @@ impl LaunchState {
     }
 
     pub(crate) fn phase_completed(&self, barrier: PhysicalBarrierId, generation: u64) -> Result<(), CheckFailure> {
+        self.generation_for_cta(barrier.target_global_cta_id()).mbarrier_closed(barrier, generation).map_err(|e| self.diagnostics.error(e))?;
         self.complete((SyncObject::Mbarrier(barrier), generation))
     }
 

@@ -1,11 +1,22 @@
 """M-gen for waits: a parity wait names the current or the preceding phase, so a wait for generation g may pass on
 the completion of g - 2 while g - 1 is pending unless it is ordered after g - 1's completion. It acquires the
 generation it consumes in every schedule (msa_prefill_multishape union_no_staging_wait: the original's two
-warpgroups staging one buffer on one parity bit). In the Residual: inside a Task the barrier operations would be a
-link's (M-link)."""
+warpgroups staging one buffer on one parity bit). A link's take of generation g is of no other one, so it must be
+ordered after g - 1's completion (M-pos)."""
 
 import tirx_kernels.tirx_lite as txl
-from tests.analysis_tools.megacheck.support import check, clean, cuda_kernel, error, init_barriers
+from tests.analysis_tools.megacheck.support import (
+    R,
+    W,
+    check,
+    clean,
+    cuda_kernel,
+    error,
+    init_barriers,
+    read,
+    write,
+)
+from tirx_harness import megacheck as mk
 
 
 def _alternating_writers(repair):
@@ -103,3 +114,51 @@ def test_a_wait_after_no_commit_of_the_pending_phase_orders_nothing_new():
 
 def test_a_later_commit_of_another_lane_orders_nothing_new():
     error(check(_commit_then_release(True, other_lane=1)), r"unordered|not ordered")
+
+
+def skipped_round_case(*, waits):
+    """Warp 0 gives round 0, waits for it, writes the data and gives round 1; warp 1 takes the data from round 1. With
+    ``waits`` it first takes round 0: without it, a fast warp 1's wait passes on the phase complete at the start,
+    before the write."""
+
+    @cuda_kernel(warps=2, grid=1)
+    def kernel():
+        warp, lane = txl.warp_id(), txl.lane_id()
+        pool = txl.smem_pool()
+        data = pool.alloc((1,), txl.i32)
+        round_bar, answer_bar = txl.MBarrier(pool, 1), txl.MBarrier(pool, 1)
+        pool.commit()
+        init_barriers((round_bar, 1), (answer_bar, 1))
+        launch = mk.link()
+        rounds = mk.link(mk.contracts.Mbarrier, round_bar)
+        answer = mk.link(mk.contracts.Mbarrier, answer_bar)
+        with txl.if_((warp == 0) & (lane == 0)), txl.then_():
+            with mk.task("give", 0):
+                mk.give(rounds, 0, at=(0, 0), owns=())
+            with mk.task("give", 1):
+                mk.take(rounds, 0, at=(0, 0), owns=())
+                mk.take(answer, 0, at=(0, 0), owns=())
+                mk.take(launch, 0, owns=W(data[:]))
+                write(data, 0)
+                mk.give(rounds, 1, at=(0, 1), owns=W(data[:]))
+        with txl.if_((warp == 1) & (lane == 0)), txl.then_():
+            with mk.task("read", 0):
+                if waits:
+                    mk.take(rounds, 0, at=(0, 0), owns=())
+                mk.give(answer, 0, at=(0, 0), owns=())
+                # The engine runs the next wait late, after round 1.
+                spin = txl.local_scalar("int32", init=0)
+                with txl.serial(4096, unroll=False):
+                    txl.assign(spin, spin + 1)
+                mk.take(rounds, 1, at=(0, 1), owns=R(data[:]))
+                read(data, 0)
+
+    return kernel.func, {}
+
+
+def test_a_take_after_the_previous_round_is_clean():
+    clean(check(*skipped_round_case(waits=True)))
+
+
+def test_a_take_that_skips_the_previous_round_is_rejected():
+    error(check(*skipped_round_case(waits=False)), r"\(M-pos\)")

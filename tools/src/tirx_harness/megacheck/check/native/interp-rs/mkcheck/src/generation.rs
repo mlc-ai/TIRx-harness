@@ -8,7 +8,9 @@
 //! - mbarrier: some wait that consumed generation g happens before every
 //!   arrival, expect-tx and asynchronous completion of generation g+1, and a
 //!   wait acquires the generation it consumes in every schedule (a parity
-//!   wait also passes while the preceding generation is pending);
+//!   wait also passes while the preceding generation is pending); and every
+//!   wait that consumed generation g happens before some contribution to
+//!   generation g+1, so g+1 cannot close before the wait returns;
 //! - named barrier: every contribution to generation g happens before every
 //!   contribution to generation g+1.
 //!
@@ -80,6 +82,26 @@ struct MbarrierGeneration {
     /// Its asynchronous completions: (issuing slot, the issue's position in that slot's program order, whether it
     /// is an ordered completion: a `tcgen05.commit` of the slot's commit lane).
     async_from: Vec<(usize, u64, bool)>,
+    /// Per slot, the slot's latest wait that observed the generation before this one, and its latest event that some
+    /// contribution to this one follows.
+    waited: Vec<u64>,
+    joined: Vec<u64>,
+    closed: bool,
+}
+
+impl MbarrierGeneration {
+    /// This generation closed, and a wait that observed the one before it precedes none of its contributions: a
+    /// slower wait would find this generation complete too, whose parity is the other one.
+    fn check_not_overtaken(&self, barrier: PhysicalBarrierId, generation: u64, base: usize) -> Result<(), String> {
+        let late = self.waited.iter().zip(&self.joined).position(|(wait, joined)| wait > joined);
+        match late.filter(|_| self.closed) {
+            None => Ok(()),
+            Some(slot) => Err(format!(
+                "mbarrier {barrier:?} generation {generation} can complete before the wait of warp {} that observed the phase before it returns: no contribution to it happens after that wait, which then misses its phase (M-gen)",
+                base + slot
+            )),
+        }
+    }
 }
 
 /// Asynchronous completions (TMA, commit): every wait acquires them.
@@ -244,6 +266,11 @@ impl GenerationOrder {
     ) -> Result<(), String> {
         let state = self.mbarriers.entry(barrier).or_default();
         state.first.get_or_insert(generation);
+        let joined = &mut state.generations.entry(generation).or_default().joined;
+        joined.resize(clock.half(), 0);
+        for (mine, theirs) in joined.iter_mut().zip(&clock.0) {
+            *mine = (*mine).max(*theirs);
+        }
         let Some(prior) = generation.checked_sub(1) else {
             return Ok(());
         };
@@ -325,7 +352,8 @@ impl GenerationOrder {
         let _cost = super::prof::scope(super::prof::Term::Generation);
         let (clock, slot, position, ordered) = self
             .issued
-            .remove(issue)
+            .get(issue)
+            .cloned()
             .ok_or_else(|| format!("asynchronous completion {issue:?} has no observed issue"))?;
         for (barrier, generation) in targets {
             self.check_mbarrier(barrier, generation, &clock, "asynchronous completion")?;
@@ -336,6 +364,11 @@ impl GenerationOrder {
             }
         }
         Ok(())
+    }
+
+    /// The completion landed on every target.
+    pub(super) fn completion_landed(&mut self, issue: &Issue) {
+        self.issued.remove(issue);
     }
 
     pub(super) fn mbarrier_wait(
@@ -376,6 +409,30 @@ impl GenerationOrder {
             state.generations.entry(generation).or_default().consumed.push(clock);
         }
         Ok(narrow)
+    }
+
+    /// `warp` waited and observed the phase before generation `next` (the initial one before generation 0).
+    pub(super) fn mbarrier_observed(&mut self, barrier: PhysicalBarrierId, next: u64, warp: usize) -> Result<(), String> {
+        let _cost = super::prof::scope(super::prof::Term::Generation);
+        let clock = self.event(warp)?;
+        let slot = self.slot(warp)?;
+        let generations = &mut self.mbarriers.entry(barrier).or_default().generations;
+        let retired = generations.keys().next().is_some_and(|&oldest| next < oldest);
+        let record = generations.entry(next).or_default();
+        record.closed |= retired;
+        record.waited.resize(clock.half(), 0);
+        record.joined.resize(clock.half(), 0);
+        record.waited[slot] = clock.0[slot];
+        record.check_not_overtaken(barrier, next, self.base)
+    }
+
+    pub(super) fn mbarrier_closed(&mut self, barrier: PhysicalBarrierId, generation: u64) -> Result<(), String> {
+        let _cost = super::prof::scope(super::prof::Term::Generation);
+        let Some(record) = self.mbarriers.get_mut(&barrier).and_then(|state| state.generations.get_mut(&generation)) else {
+            return Ok(());
+        };
+        record.closed = true;
+        record.check_not_overtaken(barrier, generation, self.base)
     }
 
     /// The generation a parity wait that consumed `generation` consumes in every schedule (None: the initial

@@ -390,6 +390,8 @@ impl LaunchState {
         let warp = operation.id().global_warp_id();
         let cta = self.cta(warp);
         let b = SyncObject::Mbarrier(barrier);
+        let next = generation.map_or(0, |observed| observed + 1);
+        let observed = || self.generation(warp).mbarrier_observed(barrier, next, warp).map_err(|e| self.diagnostics.error(e));
         let Some(generation) = generation else {
             // The wait observed the pre-completed initial phase (H5):
             // only an init give can supply its take (M-first).
@@ -397,7 +399,7 @@ impl LaunchState {
             if let Some(slot) = self.scopes.slot(warp).as_mut() {
                 slot.wait = Some(cert::Wait { barrier: b, generation: cert::INITIAL_PHASE, acquire, scope });
             }
-            return Ok(());
+            return observed();
         };
         if barrier.target_global_cta_id() != cta {
             self.check_link_barrier_use(warp, barrier, "mbarrier.wait")?;
@@ -407,15 +409,17 @@ impl LaunchState {
         // What the wait acquires and what it completes for M-gen and M-life: the generation it consumes in every
         // schedule (`parity_floor`). The certificate keeps the one it consumed here.
         let floor = self.generation(warp).parity_floor(barrier, generation, warp).map_err(|e| self.diagnostics.error(e))?;
+        // The slot's guard is released before resume (which reads the slot again).
+        let raw = self.scopes.slot(warp).is_none();
+        if !raw && floor != Some(generation) {
+            return Err(self.diagnostics.error(format!(
+                "take by warp {warp} waits for generation {generation} of mbarrier {barrier:?}, but nothing orders the wait after the completion of generation {}: a faster wait passes on an earlier generation of the same parity (M-pos)",
+                generation - 1
+            )));
+        }
         let Some(acquired) = floor else {
-            // The slot's guard is released before resume (which reads the slot again).
-            let raw = self.scopes.slot(warp).is_none();
             self.resume(&[], warp, operation.active_mask(), acquire, raw);
-            if let Some(slot) = self.scopes.slot(warp).as_mut() {
-                self.link_barriers.stripe(&b).insert(b, slot.marker.link().unwrap_or(0));
-                slot.wait = Some(cert::Wait { barrier: b, generation, acquire, scope });
-            }
-            return Ok(());
+            return observed();
         };
         let classes = self.mbarrier_wait_keys(barrier, acquired, cta, scope).iter().map(|key| key.class).collect::<Vec<_>>();
         let narrow = self.generation(warp).mbarrier_wait(barrier, acquired, warp, &classes).map_err(|e| self.diagnostics.error(e))?;
@@ -435,7 +439,7 @@ impl LaunchState {
             .collect::<Vec<_>>();
         let position = self.generation(warp).position(warp).map_err(|e| self.diagnostics.error(e))?;
         self.lifetime(warp).waited(barrier, acquired, warp, operation.active_mask(), position);
-        let raw = self.scopes.slot(warp).is_none();
+        observed()?;
         self.resume(&keys, warp, operation.active_mask(), acquire, raw);
         if let Some(slot) = self.scopes.slot(warp).as_mut() {
             self.link_barriers.stripe(&b).insert(b, slot.marker.link().unwrap_or(0));
@@ -678,7 +682,7 @@ impl LaunchState {
         }
         self.record_arrivals(b, generation, arrival.count, arrival.completed)?;
         if arrival.completed {
-            self.complete((b, generation))?;
+            self.phase_completed(barrier, generation)?;
         }
         Ok(())
     }

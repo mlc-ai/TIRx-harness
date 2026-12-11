@@ -767,7 +767,9 @@ impl Check<'_> {
         let Some(barrier) = self.barrier(obj) else { return Ok(()) };
         let Some((expected, landed)) = self.cluster.payloads.get_mut(&op.0) else { return Ok(()) };
         landed.push((barrier, phase));
-        if landed.len() < *expected {
+        let complete = landed.len() >= *expected;
+        self.shared.state.payload_contribution(&AsyncTokenId(op.0), barrier, phase)?;
+        if !complete {
             return Ok(());
         }
         let (_, landed) = self.cluster.payloads.remove(&op.0).expect("present");

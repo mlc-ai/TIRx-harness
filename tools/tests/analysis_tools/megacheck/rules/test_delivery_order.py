@@ -1282,9 +1282,10 @@ def test_counter_word_outside_protocol_in_every_order(order):
     assert_error(func, inputs, r"accesses a Counter word outside its protocol \(C-excl\)")
 
 
-def _late_generation_waiter(laps=10):
+def _late_generation_waiter(laps):
     """Warp 2 waits generation 0 of X, then arrives on Z (generation 1); warp 1's consumption of Z's generation 0
-    reaches it only through X's generation 0. Warps 1 and 3 run X and Y through ``laps`` generations meanwhile."""
+    reaches it only through X's generation 0. Warps 1 and 3 run X and Y through ``laps`` generations meanwhile, and
+    nothing makes X's generation 1 wait for warp 2."""
 
     @cuda_kernel(warps=4, grid=1)
     def kernel():
@@ -1314,8 +1315,14 @@ def _late_generation_waiter(laps=10):
 
 
 def test_generation_kept_for_a_late_waiter_in_every_order(order):
-    """GEN-3: a wait of generation 0 delivered after generation 8's release still merges generation 0's release."""
-    assert_clean(*_late_generation_waiter())
+    """GEN-3: a wait of generation 0 delivered late still merges generation 0's release."""
+    assert_clean(*_late_generation_waiter(laps=1))
+
+
+def test_generations_overtake_a_late_waiter_in_every_order(order):
+    """Warp 2's wait for generation 0 can come after a later one completes: it finds the parity of that one and can
+    wait for ever."""
+    assert_error(*_late_generation_waiter(laps=20), r"misses its phase \(M-gen\)")
 
 
 def _tmem_handoff(extra_fences, extra_waits):

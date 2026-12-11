@@ -5,6 +5,7 @@ cases also have schedules in which another arrival completes the generation firs
 """
 
 import numpy as np
+import pytest
 
 import tirx_kernels.tirx_lite as txl
 from tests.analysis_tools.megacheck.support import (
@@ -153,3 +154,74 @@ def test_expect_tx_joins_generation_order():
         check(*expect_tx_case(waits=False)),
         r"mbarrier.expect_tx on mbarrier .* joins generation 1 before any wait",
     )
+
+
+def overtaken_case(*, answers):
+    """Warp 0 gives round 0, waits for it and gives round 1; warp 1 waits for round 0. Warp 0 is slow before round 1
+    here: a slow warp 1 finds round 1 complete, whose parity is the other one, and waits for ever. With ``answers``
+    warp 0 first waits for warp 1's answer."""
+
+    @cuda_kernel(warps=2, grid=1, arch="sm_100a")
+    def kernel():
+        warp, lane = txl.warp_id(), txl.lane_id()
+        pool = txl.smem_pool()
+        round_bar = txl.MBarrier(pool, 1)
+        answer_bar = txl.MBarrier(pool, 1)
+        pool.commit()
+        init_barriers((round_bar, 1), (answer_bar, 1))
+        rounds = mk.link(mk.contracts.Mbarrier, round_bar)
+        answer = mk.link(mk.contracts.Mbarrier, answer_bar)
+        with txl.if_((warp == 0) & (lane == 0)), txl.then_():
+            with mk.task("give", 0):
+                mk.give(rounds, 0, at=(0, 0), owns=())
+            with mk.task("give", 1):
+                mk.take(rounds, 0, at=(0, 0), owns=())
+                if answers:
+                    mk.take(answer, 0, at=(0, 0), owns=())
+                spin = txl.local_scalar("int32", init=0)
+                with txl.serial(256, unroll=False):
+                    txl.assign(spin, spin + 1)
+                mk.give(rounds, 1, at=(0, 1), owns=())
+        with txl.if_((warp == 1) & (lane == 0)), txl.then_():
+            with mk.task("wait", 0):
+                mk.take(rounds, 0, at=(0, 0), owns=())
+                if answers:
+                    mk.give(answer, 0, at=(0, 0), owns=())
+
+    return kernel.func, {}
+
+
+def overtaken_initial_phase_case(*, answers):
+    """Warp 1 waits for the phase complete at the start (a ring's free slot) while warp 0 arrives on generation 0,
+    after warp 1's answer with ``answers``."""
+
+    @cuda_kernel(warps=2, grid=1, arch="sm_100a")
+    def kernel():
+        warp, lane = txl.warp_id(), txl.lane_id()
+        pool = txl.smem_pool()
+        free = txl.MBarrier(pool, 1)
+        answer = txl.MBarrier(pool, 1)
+        pool.commit()
+        init_barriers((free, 1), (answer, 1))
+        with txl.if_((warp == 0) & (lane == 0)), txl.then_():
+            if answers:
+                answer.wait(0, 0)
+            spin = txl.local_scalar("int32", init=0)
+            with txl.serial(256, unroll=False):
+                txl.assign(spin, spin + 1)
+            free.arrive(0)
+        with txl.if_((warp == 1) & (lane == 0)), txl.then_():
+            free.wait(0, 1)
+            answer.arrive(0)
+
+    return kernel.func, {}
+
+
+@pytest.mark.parametrize("case", [overtaken_case, overtaken_initial_phase_case])
+def test_a_round_after_every_wait_for_the_one_before_is_clean(case):
+    clean(check(*case(answers=True)))
+
+
+@pytest.mark.parametrize("case", [overtaken_case, overtaken_initial_phase_case])
+def test_a_round_may_not_overtake_a_wait_for_the_one_before(case):
+    error(check(*case(answers=False)), r"no contribution to it happens after that wait.*\(M-gen\)")
