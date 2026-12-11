@@ -32,9 +32,11 @@ impl Instance {
             // Released here but not placed in the ledger yet: still committed to that give, whichever is delivered
             // first.
             .chain(
-                self.committed_roots
+                self.committed
                     .iter()
-                    .filter(|(_, _, k, bytes, givers)| *k == kind && bytes.overlaps_set(spans) && after(&mut givers.iter().copied()))
+                    .filter(|(_, _, root, k, bytes, givers)| {
+                        *root && *k == kind && bytes.overlaps_set(spans) && after(&mut givers.iter().copied())
+                    })
                     .map(|(occurrence, id, ..)| (*id, *occurrence)),
             )
             .collect::<Vec<_>>();
@@ -43,9 +45,23 @@ impl Instance {
         ids.into_iter().map(|(_, occurrence)| occurrence).collect()
     }
 
-    /// The ledger placed `occurrence`'s gives: its root shares are pending there now, no longer counted as held.
-    pub(crate) fn root_placed(&mut self, occurrence: u64) {
-        self.committed_roots.retain(|(o, ..)| *o != occurrence);
+    /// C4: the ledger counts a share in a give as held by the instance until that give is placed; a W take does not
+    /// collect it. (A hold of a take still to settle is not counted yet: its give follows the W take.)
+    pub(crate) fn check_collected(&self, kind: PermKind, spans: &SpanSet, label: &str) -> Result<(), String> {
+        let settled = |id: &u64| !self.unsettled_holds.values().any(|ids| ids.contains(id));
+        let holds = || self.holds.overlapping_set(spans).into_iter().map(|slot| self.holds.get(slot));
+        if kind == PermKind::Write
+            && (self.committed.iter().any(|(_, id, _, _, bytes, _)| bytes.overlaps_set(spans) && settled(id))
+                || holds().any(|hold| hold.giving.is_some() && settled(&hold.id)))
+        {
+            return Err(format!("take of {label} (W) from its link: the instance gave a share of its own of these bytes to another link; W needs every share"));
+        }
+        Ok(())
+    }
+
+    /// The ledger placed `occurrence`'s gives: its shares are pending there now, no longer counted as held.
+    pub(crate) fn give_placed(&mut self, occurrence: u64) {
+        self.committed.retain(|(o, ..)| *o != occurrence);
     }
 
     pub(crate) fn give_waits(&mut self, occurrence: u64) -> bool {
@@ -118,6 +134,11 @@ impl Instance {
             }
             if !moving.is_empty() {
                 self.give_after.entry(to).or_default().extend(moving);
+            }
+        }
+        for (occurrence, .., bytes, _) in &mut self.committed {
+            if *occurrence == from && bytes.overlaps_set(spans) {
+                *occurrence = to;
             }
         }
         if let Some(released) = self.released_givers.remove(&from) {
@@ -235,23 +256,27 @@ impl Instance {
                 summarized.push((part.clone(), Cell { reads: hold.reads.clone(), ..Cell::default() }));
             }
             released.push((hold.id, part.clone(), hold.take.clone().or_else(|| hold.root.clone()), hold.label.clone(), hold.kind, hold.take_key, hold.epoch));
-            if hold.take.is_none() {
-                if let Some((occurrence, givers)) = &hold.giving {
-                    let givers = givers.iter().map(|g| g.me).collect();
-                    self.committed_roots.push((*occurrence, hold.id, hold.kind, part.clone(), givers));
-                }
+            if let Some((occurrence, givers)) = &hold.giving {
+                let givers = givers.iter().map(|g| g.me).collect();
+                self.committed.push((*occurrence, hold.id, hold.take.is_none(), hold.kind, part.clone(), givers));
             }
             for a in &hold.absorbed {
                 released.push((a.id, part.clone(), a.take.clone(), a.label.clone(), a.kind, a.take_key, a.epoch));
             }
             if let Some(stamps) = &hold.take {
                 if !stamps.is_empty() {
-                    takes.push(((stamps.clone(), hold.take_key, hold.restricted), part.clone()));
+                    takes.push(((stamps.clone(), hold.take_key, hold.restricted, None), part.clone()));
                 }
             }
             // C3: each root take that joined the share precedes the release.
             for (stamps, key) in &hold.joins {
-                takes.push(((stamps.clone(), Some(*key), true), part.clone()));
+                takes.push(((stamps.clone(), Some(*key), true, None), part.clone()));
+            }
+            for (stamps, bytes, givers) in &hold.retakes {
+                let both = bytes.intersection(&part);
+                if !both.is_empty() {
+                    takes.push(((stamps.clone(), None, true, Some(Arc::clone(givers))), both));
+                }
             }
             let rest = hold.spans.difference(&part);
             remaining = remaining.difference(&part);
@@ -287,6 +312,11 @@ impl Instance {
         cells.extend(summarized);
         self.last_released = released.clone();
         (cells, takes, remaining, released)
+    }
+
+    /// `p`'s thread made the return `givers`.
+    pub(super) fn returned(&self, givers: &Givers, p: Participant) -> bool {
+        matches!(self.owners[p as usize], Owner::Lane(warp, lane) if givers.waited().contains(&(warp, lane as u8)))
     }
 
     fn took(&self, keys: &[EventKey], p: Participant) -> bool {
@@ -615,17 +645,19 @@ impl Instance {
         // A take's holds (pieces, entries, split parts) each bring it: check each take once.
         let mut unique: Vec<&TakeGroup> = Vec::new();
         for take in takes {
-            if !unique.iter().any(|seen| seen.1 == take.1 && seen.2 == take.2 && seen.0 == take.0) {
+            let returned = |take: &TakeGroup| take.3.as_ref().map(Arc::as_ptr);
+            if !unique.iter().any(|seen| seen.1 == take.1 && seen.2 == take.2 && returned(seen) == returned(take) && seen.0 == take.0) {
                 unique.push(take);
             }
         }
-        for (stamps, key, launcher) in unique {
+        for (stamps, key, launcher, returned) in unique {
             // A same-thread Launcher retake acquires nothing from another thread: the bytes' history travels with
             // them, so a completion captured at an earlier issue still follows it.
             let after_take = |g: &Arc<Snapshot>| {
-                (g.releases || g.captured)
-                    && (((!g.captured || *launcher) && key.is_some_and(|key| self.took(&[key], g.me)))
-                        || stamps.iter().any(|t| g.after(*t)))
+                returned.as_ref().is_some_and(|givers| self.returned(givers, g.me))
+                    || (g.releases || g.captured)
+                        && (((!g.captured || *launcher) && key.is_some_and(|key| self.took(&[key], g.me)))
+                            || stamps.iter().any(|t| g.after(*t)))
             };
             let ok = if every { givers.iter().all(after_take) } else { givers.iter().any(after_take) };
             if !ok {
@@ -653,8 +685,9 @@ impl Instance {
     #[allow(clippy::type_complexity)]
     /// `again`: bytes the give names more than once (each naming returns a share, as the Launcher counts them).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn launcher_give(&mut self, key: EventKey, warp: usize, mask: WarpMask, spans: &SpanSet, again: &[SpanSet], label: &str) -> Result<(bool, ProxyTags, Vec<(u8, SpanSet)>, SpanSet, Vec<SpanSet>), Fault> {
+    pub(crate) fn launcher_give(&mut self, key: EventKey, warp: usize, mask: WarpMask, spans: &SpanSet, again: &[SpanSet], label: &str) -> Result<(bool, ProxyTags, Vec<(u8, SpanSet)>, SpanSet, Vec<SpanSet>, SpanSet), Fault> {
         let _cost = prof::scope(prof::Term::IntraGive);
+        let carried = self.carried_in(spans, |_| true);
         self.tally[3] += 1;
         let joined = self.launcher_give_joins(key, warp, mask, spans);
         let givers = self.participants(warp, mask);
@@ -731,6 +764,8 @@ impl Instance {
             }
         }
         let fresh = SpanSet::union_all(released_layers.iter());
+        let overwritten = SpanSet::union_all(cells.iter().filter(|(_, cell)| cell.write.is_some()).map(|(bytes, _)| bytes));
+        let accessed = self.thread_accessed(&cells).union(&carried.intersection(&fresh).difference(&overwritten));
         let mut new_parts = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         if !fresh.is_empty() {
             let event_parts = parts.clone();
@@ -783,7 +818,7 @@ impl Instance {
         for &g in &givers {
             self.clocks[g as usize].own += 1;
         }
-        Ok((joined.is_none(), tags, tcgen_owed, fresh, released_layers))
+        Ok((joined.is_none(), tags, tcgen_owed, fresh, released_layers, accessed))
     }
 
     /// A participant `givers` of return event `key` to the Launcher, releasing `fresh` (`launcher_retake_ordered`):
@@ -1034,6 +1069,8 @@ impl Instance {
                     tcgen_after: hold.tcgen_after.clone(),
                     root_lanes: hold.root_lanes.clone(),
                     absorbed: hold.absorbed.clone(),
+                    retakes: hold.retakes.clone(),
+                    carried: hold.carried.clone(),
                 };
                 self.holds.push(split);
             }
@@ -1073,6 +1110,10 @@ impl Instance {
                 }
             }
         }
+        let carried = match coverage {
+            Coverage::Target(_) => self.carried_in(spans, |hold| hold.giving.as_ref().is_some_and(|(occ, _)| *occ == occurrence)),
+            _ => SpanSet::default(),
+        };
         let (mut cells, takes, remaining, parts) = self.release(spans, &[], &|hold| hold.giving.as_ref().is_some_and(|(occ, _)| *occ == occurrence));
         // An access ordered after a take of this handoff follows its release (C1), also while that take has not
         // settled: it is not one the release releases.
@@ -1151,12 +1192,35 @@ impl Instance {
         };
         let warnings = self.check_release(&latest_records(cells_checked), &takes, &givers, coverage, label, false)?;
         self.note_warnings(warnings);
-        // The bytes the instance's threads accessed: only its thread arrivals release them.
-        let lane = |record: &Record| matches!(self.owners[record.stamp.p as usize], Owner::Lane(..));
-        let thread = SpanSet::union_all(
-            cells.iter().filter(|(_, cell)| cell.write.iter().chain(cell.reads.iter()).any(lane)).map(|(bytes, _)| bytes),
-        );
+        // Bytes the asynchronous operation accesses itself: after the threads' accesses, which its issue follows.
+        let used = SpanSet::union_all(cells.iter().filter(|(_, cell)| cell.write.is_some() || !cell.reads.is_empty()).map(|(bytes, _)| bytes));
+        let carried = carried.difference(&used);
+        if !carried.is_empty() && !givers.iter().any(|g| g.releases) {
+            return Err(Fault::Error(format!(
+                "the give of {label} in {} does not happen after a thread's access of {carried} before its return to the launch: a target completion releases the asynchronous operation's accesses only",
+                self.label
+            )));
+        }
+        // Only the instance's thread arrivals release what its threads accessed.
+        let thread = self.thread_accessed(&cells);
         Ok((self.proxy_tag(&cells, &givers, coverage), thread))
+    }
+
+    /// The bytes of `cells` the instance's threads accessed.
+    fn thread_accessed(&self, cells: &[(SpanSet, Cell)]) -> SpanSet {
+        let lane = |record: &Record| matches!(self.owners[record.stamp.p as usize], Owner::Lane(..));
+        SpanSet::union_all(cells.iter().filter(|(_, cell)| cell.write.iter().chain(cell.reads.iter()).any(lane)).map(|(bytes, _)| bytes))
+    }
+
+    /// `Hold::carried` of the `chosen` holds, within `spans`.
+    fn carried_in(&self, spans: &SpanSet, chosen: impl Fn(&Hold) -> bool) -> SpanSet {
+        let mut carried = SpanSet::default();
+        for hold in self.holds.overlapping_set(spans).into_iter().map(|slot| self.holds.get(slot)) {
+            if !hold.carried.is_empty() && chosen(hold) {
+                carried = carried.union(&hold.carried.intersection(&hold.spans).intersection(spans));
+            }
+        }
+        carried
     }
 }
 

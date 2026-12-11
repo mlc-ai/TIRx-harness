@@ -422,7 +422,7 @@ impl LaunchState {
             self.inter.occurrence_placed(occurrence_id, &piece.spans);
         }
         for give in &gives {
-            lock(&give.entry.instance).root_placed(occurrence_id);
+            lock(&give.entry.instance).give_placed(occurrence_id);
         }
         let (settled, resumed) = self.settle_takes(&mut occurrence)?;
         drop(occurrence);
@@ -457,8 +457,9 @@ impl LaunchState {
             }
             let mut epoch = 0;
             for piece in &take.pieces {
-                let taken = self.inter
-                    .occurrence_take(take.entry.id, &[occurrence.id], piece.kind, &piece.spans, &piece.label, take.site)
+                let taken = instance
+                    .check_collected(piece.kind, &piece.spans, &piece.label)
+                    .and_then(|()| self.inter.occurrence_take(take.entry.id, &[occurrence.id], piece.kind, &piece.spans, &piece.label, take.site))
                     .map_err(|e| self.diagnostics.error(format!("{} in {}", self.name_tiles(e), instance.label)))?;
                 epoch = epoch.max(taken);
             }

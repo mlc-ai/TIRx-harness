@@ -351,10 +351,44 @@ impl Instance {
         stamps.iter().filter(|s| self.owners[s.p as usize].is_lane_of(warp, lanes)).copied().collect()
     }
 
-    pub(crate) fn join_take(&mut self, key: EventKey, warp: usize, mask: WarpMask, named: &[(SpanSet, WarpMask)]) {
+    /// C4: a W take collects the shares the instance holds itself, so its lanes are ordered after the take of each:
+    /// `takers`, of `label`, after the take at `stamps` of `held`.
+    fn collects(&self, takers: &[Participant], label: &str, stamps: &[Stamp], held: &str) -> Result<(), Fault> {
+        match takers.iter().find(|&&p| !self.take_ordered(stamps, p)) {
+            None => Ok(()),
+            Some(&p) => Err(Fault::Error(format!(
+                "take of {label} by {} in {} is not ordered after the instance's take of {held} by {}: a W take needs every share, those the instance holds too (C4)",
+                self.name(p),
+                self.label,
+                stamps.first().map_or_else(String::new, |t| self.name(t.p))
+            ))),
+        }
+    }
+
+    /// As `collects`, for the returns the collected takes took back.
+    fn collects_retakes(&self, takers: &[Participant], label: &str, retakes: &[Retake], spans: &SpanSet) -> Result<(), Fault> {
+        for (stamps, bytes, givers) in retakes.iter().filter(|(_, bytes, _)| bytes.overlaps_set(spans)) {
+            let others = takers.iter().filter(|&&p| !self.returned(givers, p)).copied().collect::<Vec<_>>();
+            self.collects(&others, label, stamps, &bytes.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn join_take(&mut self, key: EventKey, warp: usize, mask: WarpMask, named: &[(SpanSet, WarpMask)]) -> Result<(), Fault> {
         let _cost = prof::scope(prof::Term::IntraTake);
         let (members, acquires, stamps) = self.take_stamps(warp, mask);
-        let Some(record) = self.takes.get_mut(&key) else { return };
+        if let Some(record) = self.takes.get(&key) {
+            for slot in self.holds.with_ids(&record.0) {
+                let hold = self.holds.get(slot);
+                for collected in &hold.absorbed {
+                    self.collects(&members, &hold.label, collected.take.as_deref().unwrap_or_default(), &collected.label)?;
+                }
+                if hold.kind == PermKind::Write {
+                    self.collects_retakes(&members, &hold.label, &hold.retakes, &hold.spans)?;
+                }
+            }
+        }
+        let Some(record) = self.takes.get_mut(&key) else { return Ok(()) };
         record.1.extend(&members);
         self.seed_sets[record.2].extend(&stamps);
         self.seed_sets[record.3].extend(&acquires);
@@ -384,9 +418,10 @@ impl Instance {
                 hold.note_root_lanes(warp, naming.and(mask));
             }
         }
+        Ok(())
     }
 
-    pub(crate) fn take(&mut self, key: EventKey, warp: usize, mask: WarpMask, holds: Vec<NewHold>, joined: bool) {
+    pub(crate) fn take(&mut self, key: EventKey, warp: usize, mask: WarpMask, holds: Vec<NewHold>, joined: bool) -> Result<(), Fault> {
         let _cost = prof::scope(prof::Term::IntraTake);
         self.tally[2] += 1;
         let (members, acquires, stamps) = self.take_stamps(warp, mask);
@@ -481,11 +516,21 @@ impl Instance {
             }
             // C4: a W take through a handoff collects the shares this instance holds of its bytes (the ledger counts
             // them, `inter`): their holds end here, and what answered to them answers to this one.
-            let (mut absorbed, mut joins, mut reads) = (Vec::new(), Vec::new(), Vec::new());
-            if hold.kind == PermKind::Write && !hold.from_root {
+            let (mut absorbed, mut joins, mut reads, mut retakes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let collecting = hold.kind == PermKind::Write && !hold.from_root;
+            if collecting || !self.unsettled_holds.is_empty() {
                 for slot in self.holds.overlapping_set(&hold.spans) {
                     let old = self.holds.get(slot);
                     if old.giving.is_some() || old.take_key == Some(key) {
+                        continue;
+                    }
+                    // A W take still to settle counts the shares the instance holds then, this one's too.
+                    if collecting || (old.kind == PermKind::Write && self.unsettled_holds.values().any(|ids| ids.contains(&old.id))) {
+                        let stamps = old.take.as_deref().or(old.root.as_deref()).unwrap_or_default();
+                        self.collects(&members, &hold.label, stamps, &old.label)?;
+                        self.collects_retakes(&members, &hold.label, &old.retakes, &hold.spans)?;
+                    }
+                    if !collecting {
                         continue;
                     }
                     absorbed.push(Absorbed {
@@ -501,6 +546,7 @@ impl Instance {
                         joins.push((stamps, k));
                     }
                     joins.extend(old.joins.iter().cloned());
+                    retakes.extend(old.retakes.iter().cloned());
                     reads.extend(old.reads.iter().cloned());
                     let rest = old.spans.difference(&hold.spans);
                     self.holds.set_spans(slot, rest);
@@ -545,6 +591,8 @@ impl Instance {
                     Vec::new()
                 },
                 absorbed,
+                retakes,
+                carried: SpanSet::default(),
             });
         }
         self.await_tcgen_issue(&indices, &stamps);
@@ -556,6 +604,53 @@ impl Instance {
             _ => {
                 self.takes.insert(key, (indices, members, shared, acquired, taken));
             }
+        }
+        Ok(())
+    }
+
+    /// The Launcher take `key` took `returns` back, which some of its `lanes` had made (C4): the share answers for them
+    /// too, so whoever releases it made that return itself or is ordered after the take of a lane that did (C3). The
+    /// take's other lanes are not, by taking part in it.
+    pub(crate) fn retook(&mut self, key: EventKey, warp: usize, lanes: WarpMask, returns: &[(SpanSet, Givers)]) -> Result<(), Fault> {
+        for (bytes, givers) in returns {
+            let Some((ids, _, shared, ..)) = self.takes.get(&key) else { return Ok(()) };
+            let slots = self.holds.with_ids(ids);
+            let mut stamps = self.lane_stamps(&self.seed_sets[*shared], warp, lanes);
+            stamps.retain(|t| self.returned(givers, t.p));
+            // The instance's returns delivered already and not before these lanes' take: not after it either.
+            let after = |points: &[(Participant, u32)], t: &Stamp| points.iter().any(|&(g, own)| g == t.p || self.clocks[t.p as usize].get(g, t.p) >= own);
+            for slot in bytes.hulls().flat_map(|span| self.launcher_returns.index.overlapping(&span)) {
+                let Some((_, released, points)) = self.launcher_returns.slots[slot].as_ref() else { continue };
+                if !released.overlaps_set(bytes) || stamps.iter().all(|t| after(points, t)) {
+                    continue;
+                }
+                if let Some(&(g, _)) = points.iter().find(|&&(g, _)| !self.returned(givers, g)) {
+                    return Err(Fault::Error(format!(
+                        "the give of {} in {} by {} does not happen after its take by {}, which took a return of its own back (C3)",
+                        released.intersection(bytes),
+                        self.label,
+                        self.name(g),
+                        self.name(stamps[0].p)
+                    )));
+                }
+            }
+            for slot in slots {
+                let hold = self.holds.get_mut(slot);
+                if hold.spans.overlaps_set(bytes) {
+                    hold.retakes.push((stamps.clone(), bytes.clone(), Arc::clone(givers)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The Launcher take `key` retook `bytes`, which threads accessed before their return: as the take's own accesses,
+    /// a target completion does not release them.
+    pub(crate) fn carry(&mut self, key: EventKey, bytes: &SpanSet) {
+        let Some(record) = self.takes.get(&key) else { return };
+        for slot in self.holds.with_ids(&record.0) {
+            let hold = self.holds.get_mut(slot);
+            hold.carried = hold.carried.union(&bytes.intersection(&hold.spans));
         }
     }
 

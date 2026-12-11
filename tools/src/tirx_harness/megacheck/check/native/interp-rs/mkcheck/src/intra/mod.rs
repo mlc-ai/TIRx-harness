@@ -31,6 +31,7 @@ use super::prof::{self, Waited};
 use crate::{MemoryScope, PermKind, PhysicalAccessKind, PhysicalAccessSpace, PhysicalBarrierId, TcgenOp, WarpMask};
 
 use super::cert::SyncObject;
+use super::inter::Givers;
 use super::region::{kind_name, Run, Span, SpanSet, StorageKey};
 
 use attribution::*;
@@ -287,9 +288,10 @@ pub(super) struct Instance {
     unsettled_holds: HashMap<u64, Vec<u64>>,
     /// A pending take's takers (`seed_sets` index), for what it inherits when it settles (`settle_inherited`).
     pending_takers: HashMap<u64, usize>,
-    /// Root shares a give released here whose ledger give is not placed yet: (occurrence, hold id, kind, bytes, the
-    /// give's lanes). The ledger counts them as held until then (`giving_root_shares`, `inter::launcher_take`).
-    committed_roots: Vec<(u64, u64, PermKind, SpanSet, Vec<Participant>)>,
+    /// Shares a give released here whose ledger give is not placed yet: (occurrence, hold id, whether a root share,
+    /// kind, bytes, the give's lanes). The ledger counts them as held until then (`giving_root_shares`,
+    /// `inter::launcher_take`, `check_collected`).
+    committed: Vec<(u64, u64, bool, PermKind, SpanSet, Vec<Participant>)>,
     /// Per pending take: the handoff it takes, and the accesses ordered after it (`note_under`).
     pending_handoffs: HashMap<u64, (u64, Vec<(Participant, u32, u64)>)>,
     give_after: HashMap<u64, Vec<(SpanSet, Vec<u64>)>>,
@@ -449,7 +451,7 @@ impl Instance {
             unsettled: HashMap::default(),
             unsettled_holds: HashMap::default(),
             pending_takers: HashMap::default(),
-            committed_roots: Vec::new(),
+            committed: Vec::new(),
             pending_handoffs: HashMap::default(),
             give_after: HashMap::default(),
             moved: HashMap::default(),

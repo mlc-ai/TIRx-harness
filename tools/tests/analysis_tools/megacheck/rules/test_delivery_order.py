@@ -2367,8 +2367,8 @@ def test_a_half_no_participant_releases_is_g1_in_every_order(order):
 def _late_repeated_entry(takes_twice=True, gives_twice=True):
     """`data` is a non-root R run returned by warp 0 once and warp 1 twice. One instance takes it from the launch in
     one event by both warps, warp 1 naming it twice (`takes_twice`), and both give it back in one return event, warp 1
-    naming it twice (`gives_twice`); warp 1 lags, so warp 0's take and give can be delivered before warp 1's
-    participation. Warp 1 then recovers W."""
+    naming it twice (`gives_twice`); warp 1 lags before each, so warp 0's take and give can be delivered before its
+    own. Warp 1 then recovers W, after warp 0's read: the instance synchronizes its two takes."""
 
     @cuda_kernel(warps=3, grid=1)
     def kernel():
@@ -2393,17 +2393,18 @@ def _late_repeated_entry(takes_twice=True, gives_twice=True):
                 mk.take(full, 0, at=(0, 0), owns=(R(data[0:1]), R(data[0:1])))
                 read(data, 0)
                 mk.give(launch, 1, owns=(R(data[0:1]), R(data[0:1])))
-        with txl.if_((warp < 2) & (lane == 0)), txl.then_(), mk.task("i", 0):
-            with txl.if_(warp == 1), txl.then_():
-                spin = txl.local_scalar("int32", init=0)
-                with txl.serial(512, unroll=False):
-                    txl.assign(spin, spin + 1)
+        with txl.if_(warp < 2), txl.then_(), mk.task("i", 0):
             taken = txl.if_then_else(warp == 1, 1 if takes_twice else 0, 0)
             given = txl.if_then_else(warp == 1, 1 if gives_twice else 0, 0)
-            mk.take(launch, 1, owns=(R(data[0:1]), R(data[0:taken])))
-            mk.give(launch, 2, owns=(R(data[0:1]), R(data[0:given])))
-        with txl.if_(warp < 2), txl.then_():
+            with txl.if_(lane == 0), txl.then_():
+                with txl.if_(warp == 1), txl.then_():
+                    _spin(512)
+                mk.take(launch, 1, owns=(R(data[0:1]), R(data[0:taken])))
             txl.ptx.bar.sync(txl.uint32(1), txl.uint32(64))
+            with txl.if_(lane == 0), txl.then_():
+                with txl.if_(warp == 1), txl.then_():
+                    _spin(512)
+                mk.give(launch, 2, owns=(R(data[0:1]), R(data[0:given])))
         with txl.if_((warp == 1) & (lane == 0)), txl.then_(), mk.task("w", 0):
             mk.take(launch, 2, owns=W(data[0:1]))
             write(data, 0, 2)
@@ -2606,6 +2607,54 @@ def _returns_absorbed_by_a_later_participant():
 
 def test_returns_absorbed_by_a_later_participant_in_every_order(order):
     assert_clean(*_returns_absorbed_by_a_later_participant())
+
+
+def _one_return_through_a_joint_take(*, synced, returns_late=None):
+    """Warp 0 reads `data` under R and returns it; then warps 0 and 1, one instance, take R and return it; then warp 1
+    takes W. Warp 1 is after the read only if the instance synchronizes the two (``synced``): its own return is not
+    warp 0's. ``returns_late``: that warp is late in the joint Task."""
+
+    @cuda_kernel(warps=2, grid=1)
+    def kernel():
+        warp, lane = txl.warp_id(), txl.lane_id()
+        pool = txl.smem_pool()
+        data = pool.alloc((1,), txl.i32)
+        pool.commit()
+        launch = mk.link()
+        with txl.if_((warp == 0) & (lane == 0)), txl.then_():
+            with mk.task("read", 0):
+                mk.take(launch, 0, owns=R(data[0:1]))
+                read(data, 0)
+                mk.give(launch, 1, owns=R(data[0:1]))
+        with mk.task("both", 0):
+            if returns_late is not None:
+                with txl.if_((warp == returns_late) & (lane == 0)), txl.then_():
+                    _spin(256)
+            with txl.if_(lane == 0), txl.then_():
+                mk.take(launch, 2, owns=R(data[0:1]))
+            if synced:
+                txl.ptx.barrier.sync(txl.uint32(1), txl.uint32(64))
+            with txl.if_(lane == 0), txl.then_():
+                mk.give(launch, 3, owns=R(data[0:1]))
+        with txl.if_((warp == 1) & (lane == 0)), txl.then_():
+            with mk.task("write", 0):
+                _spin(512)
+                mk.take(launch, 4, owns=W(data[0:1]))
+                write(data, 0, 2)
+
+    return kernel.func, {}
+
+
+def test_a_return_through_a_synchronized_joint_take_in_every_order(order):
+    assert_clean(*_one_return_through_a_joint_take(synced=True))
+
+
+@pytest.mark.parametrize("returns_late", [0, 1])
+def test_a_return_through_a_joint_take_is_not_its_other_lanes_in_every_order(returns_late, order):
+    assert_error(
+        *_one_return_through_a_joint_take(synced=False, returns_late=returns_late),
+        r"does not happen after its take|cannot be supplied by the Launcher",
+    )
 
 
 def test_retake_of_bytes_another_lane_returned_loaded_by_the_storer_in_every_order(order):

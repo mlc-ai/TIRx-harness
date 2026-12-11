@@ -444,6 +444,8 @@ pub(super) struct LauncherGrant {
     /// The returns it consumed, each with the bytes it returned of the take's: a later participant of the same take
     /// must be among the returning lanes of every return of each of its bytes.
     pub(super) deposits: Vec<(SpanSet, Givers)>,
+    /// The returns of a shared kind some of its lanes made, which it took back (`Instance::retook`).
+    pub(super) absorbed: Vec<(SpanSet, Givers)>,
     /// The ledger epoch of the shares it received (`Inter::occurrence_take`).
     pub(super) epoch: u32,
     /// From the root with no return of other threads left on the bytes: a later participant takes nothing back.
@@ -474,6 +476,15 @@ pub(super) struct Inter {
     /// Some run recorded a share minted after an unplaced give (`Run::held_after`): until then placing a give has
     /// nothing to clear.
     any_held_after: std::sync::atomic::AtomicBool,
+}
+
+/// `givers`' return, of bytes `at`, is one of `returns`.
+fn note(returns: &mut Vec<(SpanSet, Givers)>, at: Span, givers: &Givers) {
+    let bytes = SpanSet::from_spans([at]);
+    match returns.iter_mut().find(|(_, d)| Arc::ptr_eq(d, givers)) {
+        Some((spans, _)) => *spans = spans.union(&bytes),
+        None => returns.push((bytes, Arc::clone(givers))),
+    }
 }
 
 impl Inter {
@@ -627,13 +638,7 @@ impl Inter {
         };
         let mut from_root = true;
         let mut deposits: Vec<(SpanSet, Givers)> = Vec::new();
-        let note = |deposits: &mut Vec<(SpanSet, Givers)>, at: Span, givers: &Givers| {
-            let bytes = SpanSet::from_spans([at]);
-            match deposits.iter_mut().find(|(_, d)| Arc::ptr_eq(d, givers)) {
-                Some((spans, _)) => *spans = spans.union(&bytes),
-                None => deposits.push((bytes, Arc::clone(givers))),
-            }
-        };
+        let mut absorbed: Vec<(SpanSet, Givers)> = Vec::new();
         let mut epoch = 0;
         // A root run with a return left (another thread's, which a later participant takes back).
         let mut root_left = false;
@@ -710,9 +715,10 @@ impl Inter {
                 // program order. Whether a thread of T is a returner is fixed by the take itself (its own gives
                 // precede it), so neither which returns are absorbed nor the share count depends on the order of
                 // delivery; a returning thread that joins later only adds a returner.
-                let consume = |run: &mut Run, index: usize, deposits: &mut Vec<(SpanSet, Givers)>| {
+                let mut consume = |run: &mut Run, index: usize, deposits: &mut Vec<(SpanSet, Givers)>| {
                     let givers = run.shares.deposits.swap_remove(index);
                     note(deposits, at, &givers);
+                    note(&mut absorbed, at, &givers);
                     givers
                 };
                 if already(run) {
@@ -736,20 +742,21 @@ impl Inter {
                     // The root could issue the share either way: absorbing returns only bounds the share count, so
                     // it supplies nothing a joining thread must have returned itself.
                     while let Some(index) = run.shares.deposits.first_intersecting(takers) {
-                        run.shares.deposits.swap_remove(index);
+                        let givers = run.shares.deposits.swap_remove(index);
+                        note(&mut absorbed, at, &givers);
                     }
                     root_left |= run.shares.deposits.len() > 0;
                     run.shares.add_held(instance);
                 } else if shared(kind) && run.mode == kind {
-                    let mut absorbed = false;
+                    let mut supplied = false;
                     while let Some(index) = run.shares.deposits.first_intersecting(takers) {
                         let givers = consume(run, index, &mut deposits);
-                        absorbed = true;
+                        supplied = true;
                         if !run.launcher_voucher.iter().any(|v| Arc::ptr_eq(v, &givers)) {
                             run.launcher_voucher.push(givers);
                         }
                     }
-                    if !absorbed {
+                    if !supplied {
                         let voucher = run.launcher_voucher.iter().find(|g| covers(g)).cloned().expect("checked above");
                         note(&mut deposits, at, &voucher);
                     }
@@ -782,7 +789,7 @@ impl Inter {
             ledger.merge(span);
             epoch = epoch.max(latest_epoch(&ledger, span));
         }
-        Ok(LauncherGrant { from_root, deposits, epoch, root_settled: from_root && !root_left, repeated: from_root && !minted })
+        Ok(LauncherGrant { from_root, deposits, absorbed, epoch, root_settled: from_root && !root_left, repeated: from_root && !minted })
     }
 
     /// On `spans`, the return `old` is the return `new` (the same share): a later participant of the return event
@@ -816,20 +823,22 @@ impl Inter {
     /// A later participant `takers` of a Launcher take of a shared kind, judged as the first one is
     /// (`launcher_take`), without another held share: its own return (absorbed), a voucher of a return it was one
     /// of the threads of, or a share the root issues. Returns whose threads are all among the take's participants
-    /// so far (`event`) are absorbed too. W takes leave this to the returns the first participant took.
-    pub(super) fn launcher_join(&self, takers: &[(usize, u8)], _event: &[(usize, u8)], kind: PermKind, spans: &SpanSet, label: &str) -> Result<(), String> {
+    /// so far (`event`) are absorbed too. W takes leave this to the returns the first participant took. The returns it
+    /// absorbed, as `LauncherGrant::absorbed`.
+    pub(super) fn launcher_join(&self, takers: &[(usize, u8)], _event: &[(usize, u8)], kind: PermKind, spans: &SpanSet, label: &str) -> Result<Vec<(SpanSet, Givers)>, String> {
         self.launcher_join_checked(takers, kind, spans, label, true)
     }
 
     /// A later participant the first one's supply already covers: it still absorbs its threads' returns, as any
     /// take by them does (otherwise which returns stay would depend on which participant is delivered first).
-    pub(super) fn launcher_absorb(&self, takers: &[(usize, u8)], kind: PermKind, spans: &SpanSet, label: &str) {
-        let _ = self.launcher_join_checked(takers, kind, spans, label, false);
+    pub(super) fn launcher_absorb(&self, takers: &[(usize, u8)], kind: PermKind, spans: &SpanSet, label: &str) -> Vec<(SpanSet, Givers)> {
+        self.launcher_join_checked(takers, kind, spans, label, false).unwrap_or_default()
     }
 
-    fn launcher_join_checked(&self, takers: &[(usize, u8)], kind: PermKind, spans: &SpanSet, label: &str, check: bool) -> Result<(), String> {
+    fn launcher_join_checked(&self, takers: &[(usize, u8)], kind: PermKind, spans: &SpanSet, label: &str, check: bool) -> Result<Vec<(SpanSet, Givers)>, String> {
+        let mut absorbed = Vec::new();
         if !shared(kind) {
-            return Ok(());
+            return Ok(absorbed);
         }
         let _cost = super::prof::scope(super::prof::Term::Ledger);
         let covers = |givers: &Givers| {
@@ -854,6 +863,7 @@ impl Inter {
                 let supplied = run.shares.deposits.covering(takers, &covers).is_some() || run.launcher_voucher.iter().any(&covers);
                 while let Some(index) = run.shares.deposits.first_intersecting(takers) {
                     let givers = run.shares.deposits.swap_remove(index);
+                    note(&mut absorbed, Span { storage: span.storage, start, end }, &givers);
                     if !root && !run.launcher_voucher.iter().any(|v| Arc::ptr_eq(v, &givers)) {
                         run.launcher_voucher.push(givers);
                     }
@@ -869,7 +879,7 @@ impl Inter {
             }
             ledger.merge(span);
         }
-        Ok(())
+        Ok(absorbed)
     }
 
     pub(super) fn deposit_joined(&self, spans: &SpanSet, givers: &Givers, threads: &[(usize, u8)]) {
@@ -1233,6 +1243,7 @@ impl Inter {
         for span in self.blocks(spans) {
             let span = &span;
             let mut ledger = self.shard(span);
+            Self::residual_conflict(&ledger, kind, span, label)?;
             ledger.split(span);
             let mut new_epochs = Vec::new();
             for (start, end, exists) in ledger.segments(span) {

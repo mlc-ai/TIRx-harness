@@ -187,6 +187,8 @@ pub struct LaunchState {
     /// Keyed by the deposit's `Givers` address, which the entry keeps alive so
     /// the address is not reused.
     pub(crate) deposit_tags: Mutex<HashMap<usize, (Givers, crate::intra::ProxyTags)>>,
+    /// The bytes of each return that threads accessed before it (`Instance::carry`).
+    pub(crate) deposit_accessed: Mutex<HashMap<usize, (Givers, SpanSet)>>,
     /// A cross-proxy fence is per thread and per location, so a retake
     /// inherits only its own lanes' requirements.
     pub(crate) lane_tags: Striped<usize, HashMap<u8, LaneOwedSet>>,
@@ -307,6 +309,7 @@ impl LaunchState {
             deferred_takes: Mutex::new(Vec::new()),
             deferred_takes_count: std::sync::atomic::AtomicUsize::new(0),
             deposit_tags: Mutex::new(HashMap::default()),
+            deposit_accessed: Mutex::new(HashMap::default()),
             lane_tags: Striped::new(),
             binding_targets: Striped::new(),
             tma_descriptors: Striped::new(),

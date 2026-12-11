@@ -215,11 +215,14 @@ impl LaunchState {
                             None => false,
                         }
                     };
-                    if !deferred {
-                        self.join_ledger(group.entry.id, key, warp, mask, &event, &covered, &instance.label)?;
-                    }
+                    let absorbed = match deferred {
+                        true => Vec::new(),
+                        false => self.join_ledger(group.entry.id, key, warp, mask, &event, &covered, &instance.label)?,
+                    };
                     let named = covered.iter().chain(&further).map(|piece| (piece.spans.clone(), piece.lanes.and(mask))).collect::<Vec<_>>();
-                    instance.join_take(key, warp, mask, &named);
+                    instance.join_take(key, warp, mask, &named).map_err(|fault| self.fault(fault))?;
+                    instance.retook(key, warp, mask, &absorbed).map_err(|fault| self.fault(fault))?;
+                    instance.carry(key, &self.accessed_before(&absorbed));
                     for piece in &covered {
                         let lanes = piece.lanes.and(mask);
                         let (owed, prefenced) = self.lane_tag(warp, lanes, &piece.spans);
@@ -241,6 +244,7 @@ impl LaunchState {
                 }
                 let mut holds = Vec::new();
                 let mut consumed = Vec::new();
+                let mut absorbed = Vec::new();
                 let mut from_root = SpanSet::default();
                 let mut waiting = Vec::new();
                 for piece in pieces {
@@ -318,6 +322,7 @@ impl LaunchState {
                         from_root = from_root.union(&piece.spans);
                     }
                     consumed.extend(grant.deposits);
+                    absorbed.extend(grant.absorbed);
                     let pipe = if inherit { self.lane_pending(warp, piece.lanes.and(mask), &piece.spans) } else { Vec::new() };
                     let (tcgen_owed, observed) =
                         if inherit { self.lane_tcgen(warp, piece.lanes.and(mask), &piece.spans) } else { Default::default() };
@@ -346,7 +351,9 @@ impl LaunchState {
                         copy: piece.copy,
                     });
                 }
-                instance.take(key, warp, mask, holds, joined);
+                instance.take(key, warp, mask, holds, joined).map_err(|fault| self.fault(fault))?;
+                instance.retook(key, warp, mask, &absorbed).map_err(|fault| self.fault(fault))?;
+                instance.carry(key, &self.accessed_before(&[&absorbed[..], &consumed[..]].concat()));
                 if !waiting.is_empty() {
                     // Under the deposits' lock (see above): a deposit lands either before this or hands these over.
                     let _deposits = timed(&self.deferred_deposits, &GLOBAL_LOCK_WAIT_US);
@@ -413,7 +420,7 @@ impl LaunchState {
                     }
                     seen = seen.union(&piece.spans);
                 }
-                let (_, tags, tcgen_owed, fresh, layers) = instance.launcher_give(key, warp, mask, &spans, &again, &label).map_err(|fault| self.fault(fault))?;
+                let (_, tags, tcgen_owed, fresh, layers, accessed) = instance.launcher_give(key, warp, mask, &spans, &again, &label).map_err(|fault| self.fault(fault))?;
                 let appended = instance.take_append_writes(Some(&spans));
                 self.inter.append_written(group.entry.id, &appended).map_err(|e| self.diagnostics.error(e))?;
                 let lanes = mask.into_iter().map(|lane| (warp, lane as u8)).collect::<BTreeSet<_>>();
@@ -468,8 +475,10 @@ impl LaunchState {
                         let old_tags = timed(&self.deposit_tags, &GLOBAL_LOCK_WAIT_US).get(&(Arc::as_ptr(old) as usize)).map(|(_, tags)| tags.clone()).unwrap_or_default();
                         self.tag_deposit(new, &old_tags);
                         owed.merge(&old_tags);
+                        self.deposit_accessed(new, &self.accessed_before(&[(both.clone(), Arc::clone(old))]));
                     }
                     self.tag_deposit(&own, &tags);
+                    self.deposit_accessed(&own, &accessed);
                     owed.merge(&tags);
                     let deposit = joined_whole
                         .first()
@@ -499,6 +508,7 @@ impl LaunchState {
                 }
                 let givers: Givers = Arc::new(Mutex::new(lanes));
                 self.tag_deposit(&givers, &tags);
+                self.deposit_accessed(&givers, &accessed);
                 self.set_lane_tags(warp, mask, &spans, &exclusive, &tags, Arc::as_ptr(&givers) as usize);
                 self.set_lane_tcgen(warp, &tcgen_owed, Arc::as_ptr(&givers) as usize);
                 records.push((spans.clone(), Arc::clone(&givers)));
@@ -547,6 +557,25 @@ impl LaunchState {
         }
         let mut all = timed(&self.deposit_tags, &GLOBAL_LOCK_WAIT_US);
         all.entry(Arc::as_ptr(givers) as usize).or_insert_with(|| (Arc::clone(givers), intra::ProxyTags::default())).1.merge(tags);
+    }
+
+    fn deposit_accessed(&self, givers: &Givers, bytes: &SpanSet) {
+        if self.generic_only || bytes.is_empty() {
+            return;
+        }
+        let mut all = timed(&self.deposit_accessed, &GLOBAL_LOCK_WAIT_US);
+        let (_, accessed) = all.entry(Arc::as_ptr(givers) as usize).or_insert_with(|| (Arc::clone(givers), SpanSet::default()));
+        *accessed = accessed.union(bytes);
+    }
+
+    /// The bytes of `returns` that threads accessed before them.
+    fn accessed_before(&self, returns: &[(SpanSet, Givers)]) -> SpanSet {
+        let all = timed(&self.deposit_accessed, &GLOBAL_LOCK_WAIT_US);
+        let accessed = returns
+            .iter()
+            .filter_map(|(bytes, givers)| all.get(&(Arc::as_ptr(givers) as usize)).map(|(_, accessed)| accessed.intersection(bytes)))
+            .collect::<Vec<_>>();
+        SpanSet::union_all(accessed.iter())
     }
 
     /// A return replaces what the lanes owed for the `exclusive` bytes (W
@@ -830,8 +859,11 @@ impl LaunchState {
                 .any(|d| d.pieces.iter().any(|p| p.spans.overlaps_set(spans)))
     }
 
-    /// A later participant of a Launcher take in the ledger: supplied as the first one was (L1 for W).
-    fn join_ledger(&self, entry: u64, key: EventKey, warp: usize, mask: WarpMask, event: &[(usize, u8)], pieces: &[Piece], label: &str) -> Result<(), CheckFailure> {
+    /// A later participant of a Launcher take in the ledger: supplied as the first one was (L1 for W). The returns it
+    /// absorbed.
+    #[allow(clippy::too_many_arguments)]
+    fn join_ledger(&self, entry: u64, key: EventKey, warp: usize, mask: WarpMask, event: &[(usize, u8)], pieces: &[Piece], label: &str) -> Result<Vec<(SpanSet, Givers)>, CheckFailure> {
+        let mut absorbed = Vec::new();
         // What the first participant got: from the root (a shared kind: any participant may have it too), or
         // returns (`take_sources`) of which this one is a returning thread (its own, now a voucher). Bytes
         // supplied so are not walked in the ledger again.
@@ -851,12 +883,14 @@ impl LaunchState {
         for piece in pieces.iter().filter(|piece| piece.kind != crate::PermKind::Write) {
             let takers = piece.lanes.and(mask).into_iter().map(|lane| (warp, lane as u8)).collect::<Vec<_>>();
             if first_supplied(&takers, &piece.spans) {
-                self.inter.launcher_absorb(&takers, piece.kind, &piece.spans, &piece.label);
+                absorbed.extend(self.inter.launcher_absorb(&takers, piece.kind, &piece.spans, &piece.label));
                 continue;
             }
-            self.inter
+            let returns = self
+                .inter
                 .launcher_join(&takers, event, piece.kind, &piece.spans, &piece.label)
                 .map_err(|error| self.diagnostics.error(format!("{error} in {}", label)))?;
+            absorbed.extend(returns);
         }
         // W: the returns the first participant took, each with the bytes it returned: a later participant must
         // be a returning thread of every return of each of its bytes (L1).
@@ -875,7 +909,7 @@ impl LaunchState {
             }
         }
         drop(sources);
-        Ok(())
+        Ok(absorbed)
     }
 
     /// The deferred Launcher takes `land_deposits` handed over: their ledger take, then their holds settle, which may
@@ -906,6 +940,8 @@ impl LaunchState {
                 .settle_inherited(take.pending, take.warp, &pipe, prefenced, tcgen_owed, observed)
                 .map_err(|fault| self.fault(fault))?;
             instance.settle_take(take.pending, &proxy).map_err(|fault| self.fault(fault))?;
+            instance.retook(take.key, take.warp, lanes, &grant.absorbed).map_err(|fault| self.fault(fault))?;
+            instance.carry(take.key, &self.accessed_before(&[&grant.absorbed[..], &grant.deposits[..]].concat()));
             self.take_sources.stripe(&(take.entry.id, take.key)).entry((take.entry.id, take.key)).or_default().extend(grant.deposits);
             if grant.root_settled {
                 let mut root = self.root_supplied.stripe(&(take.entry.id, take.key));
@@ -913,7 +949,9 @@ impl LaunchState {
                 *bytes = bytes.union(&piece.spans);
             }
             for (warp, mask, pieces, event) in &take.joiners {
-                self.join_ledger(take.entry.id, take.key, *warp, *mask, event, pieces, &instance.label)?;
+                let absorbed = self.join_ledger(take.entry.id, take.key, *warp, *mask, event, pieces, &instance.label)?;
+                instance.retook(take.key, *warp, *mask, &absorbed).map_err(|fault| self.fault(fault))?;
+                instance.carry(take.key, &self.accessed_before(&absorbed));
             }
             ready.extend(self.land_deposits(take.entry.id, &instance, &proxy)?);
             settled.push(take.entry.id);

@@ -1,6 +1,12 @@
 use super::*;
 
-pub(super) type TakeGroup = (Vec<Stamp>, Option<EventKey>, bool);
+/// A take a release must follow: its stamps, its event, whether from the Launcher, and the return it took back
+/// (`Hold::retakes`), if it answers for one.
+pub(super) type TakeGroup = (Vec<Stamp>, Option<EventKey>, bool, Option<Givers>);
+
+/// A return a Launcher take took back: the stamps of its lanes among the returning ones, the bytes, the returning
+/// threads.
+pub(super) type Retake = (Vec<Stamp>, SpanSet, Givers);
 
 pub(crate) struct NewHold {
     pub(crate) kind: PermKind,
@@ -200,6 +206,10 @@ pub(super) struct Hold {
     /// The instance's own holds a W take collected on these bytes (the ledger's held shares it counted, C4): accesses
     /// under them answer to this hold and leave with its give.
     pub(super) absorbed: Vec<Absorbed>,
+    /// The returns the Launcher takes of its share took back (`Instance::retook`).
+    pub(super) retakes: Vec<Retake>,
+    /// The bytes threads accessed before a return to the Launcher its take took back (`Instance::carry`).
+    pub(super) carried: SpanSet,
 }
 
 /// A hold a W take collected (`Hold::absorbed`): what its release part needs.

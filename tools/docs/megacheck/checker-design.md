@@ -164,7 +164,11 @@ the occurrence releases (§3.5), with the same checks. Settling a take checks th
 - R, ADD or APPEND in the run's current mode: the first take consumes every share pending in the occurrence and
   leaves a voucher for the occurrence's further takes of that kind; a take must find a given share or a voucher.
 - W, or a change of mode: the shares given to the occurrence (at least one) plus the shares the taking instance
-  already holds must be every live share of the bytes, held, pending or deposited. The take starts a new epoch.
+  already holds must be every live share of the bytes, held, pending or deposited. A share the instance gave to a
+  link is no longer one it holds. The taking lanes are ordered after the instance's takes of the shares it holds
+  (C4). The take starts a new epoch.
+
+Bytes of the Residual cannot be taken (§3.9), from a link as from the launch.
 
 The new holds inherit what the occurrence carries: the proxy-fence requirements of the givers' accesses (§3.15),
 in-flight tcgen05 work, and observed tcgen05 work. A take with acquire semantics also learns the givers' Counter
@@ -224,6 +228,13 @@ must be ordered before its retake (C4). A take that returns to the instance inhe
 (proxy fences, Tensor Memory fences, tcgen05 work), unless a fresh root share replaces it; a take that waits for a
 return still behind an unsettled take inherits what the lanes owed when it was made. Bytes of the Residual
 (written or read outside every Tile) cannot be taken.
+
+A take of a shared kind takes back every return one of its lanes made, and the share it gives the instance answers
+for them too. Such a return is before that lane's take only, not before the take's other lanes: whoever gives the
+share, to the launch or to a link, made that return itself or is ordered after such a lane's take (C3). The bytes
+threads accessed before a return stay marked through a retake: a target completion (§3.5) releases the asynchronous
+operation's accesses, so a give of marked bytes by target completions only is an error, except on the bytes the
+operation accessed itself.
 
 A give to the launch link needs every piece held by its first participant; the release check uses every giver:
 every access and take of the returned bytes must precede every giving lane. Later participants of the same return
@@ -422,10 +433,10 @@ The verdict depends only on the effects, not on the order in which the engine de
 - A give waits for the takes its givers are ordered after; a race against an unsettled take is judged when it
   settles; the givers of a handoff are fixed at its release.
 - Share counts do not depend on order: the first take consumes the occurrence's whole batch, launcher takes absorb
-  returns by taker identity, repeated namings count per lane. A root share given into an occurrence the ledger has
-  not placed yet counts as held until it is placed; a launcher take by lanes that all took part in that give mints a
-  share after it, which the give's further namings do not release. A give joins only an occurrence of its own
-  handoff.
+  returns by taker identity, repeated namings count per lane. A share given into an occurrence the ledger has not
+  placed yet counts as held until it is placed, but the instance's W take does not collect it; if it is a root share,
+  a launcher take by lanes that all took part in that give mints a share after it, which the give's further namings
+  do not release. A give joins only an occurrence of its own handoff.
 - An instance applies its threads' synchronization log in delivery order, which respects happens-before;
   asynchronous completions contribute what they completed, not what was delivered last; tcgen05 work is numbered per
   actor across instances.

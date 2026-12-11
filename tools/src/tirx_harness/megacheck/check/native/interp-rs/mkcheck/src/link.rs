@@ -594,7 +594,7 @@ impl LaunchState {
             let event = instance.waited_take(EventKey::new(marker, key.2).waited(wait.barrier, wait.generation), warp, group.mask);
             let joined = instance.joins_take(event, warp, group.mask);
             if joined {
-                instance.join_take(event, warp, group.mask, &[]);
+                instance.join_take(event, warp, group.mask, &[]).map_err(|fault| self.fault(fault))?;
                 pieces.retain(|piece| !instance.take_covers_copy(event, piece.copy, &piece.spans));
                 if pieces.is_empty() {
                     continue;
@@ -651,8 +651,9 @@ impl LaunchState {
                     }
                     let mut epochs = Vec::new();
                     for piece in &pieces {
-                        let epoch = self.inter
-                            .occurrence_take(group.entry.id, &[occurrence.id], piece.kind, &piece.spans, &piece.label, event.site)
+                        let epoch = instance
+                            .check_collected(piece.kind, &piece.spans, &piece.label)
+                            .and_then(|()| self.inter.occurrence_take(group.entry.id, &[occurrence.id], piece.kind, &piece.spans, &piece.label, event.site))
                             .map_err(|e| {
                                 let history = if tracing() {
                                     let (unclaimed, issuers) = timed(&self.unclaimed, &UNCLAIMED_LOCK_WAIT_US).history(&binding);
@@ -679,7 +680,7 @@ impl LaunchState {
                     }
                 }
             }
-            instance.take(event, warp, group.mask, holds, joined);
+            instance.take(event, warp, group.mask, holds, joined).map_err(|fault| self.fault(fault))?;
         }
         drop(occurrence);
         self.learn_word_facts(warp, mask, &word_facts);

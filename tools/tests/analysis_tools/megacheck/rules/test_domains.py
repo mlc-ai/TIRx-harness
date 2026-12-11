@@ -46,6 +46,44 @@ def test_a_residual_write_overlapping_a_tile_region_is_rejected():
     error(check(_residual_then_tile(0)), r"is Residual memory written outside every Tile")
 
 
+def _residual_read_then_link_take(residual_index):
+    """Warp 0 reads `x` in the Residual; warp 1 takes R(x[0:32]) from the launch and gives it, and warp 2 takes W."""
+
+    @cuda_kernel(warps=3, grid=1, check_ir=False)
+    def kernel(x: txl.Tensor((64,), txl.i32)):
+        pool = txl.smem_pool()
+        bar = txl.MBarrier(pool, 1)
+        pool.commit()
+        init_barriers((bar, 1))
+        launcher = mk.link()
+        ready = mk.link(mk.contracts.Mbarrier, bar)
+        with lane0(0):
+            value = txl.local_scalar(txl.i32)
+            txl.ptx.ld.global_.s32(value, x.ptr_to([residual_index]))
+        with lane0(1):
+            with mk.task("give"):
+                # The Residual read reaches the checker first.
+                spin = txl.local_scalar("int32", init=0)
+                with txl.serial(256, unroll=False):
+                    txl.assign(spin, spin + 1)
+                mk.take(launcher, 0, owns=R(x[0:32]))
+                mk.give(ready, 0, owns=R(x[0:32]))
+        with lane0(2):
+            with mk.task("write"):
+                mk.take(ready, 0, owns=W(x[0:32]))
+                txl.ptx.st.global_.s32(x.ptr_to([0]), txl.int32(1))
+
+    return kernel.func, {"x": np.zeros(64, dtype=np.int32)}
+
+
+def test_a_residual_read_disjoint_from_a_link_take_is_clean():
+    clean(check(*_residual_read_then_link_take(40)))
+
+
+def test_a_residual_read_of_bytes_a_link_takes_to_write_is_rejected():
+    error(check(*_residual_read_then_link_take(0)), r"is Residual memory read outside every Tile")
+
+
 def test_residual_and_tile_may_both_read_an_input():
     @cuda_kernel(warps=1, grid=1, check_ir=False)
     def kernel(x: txl.Tensor((32,), txl.i32)):
