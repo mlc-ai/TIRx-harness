@@ -22,7 +22,7 @@ def _counter_case(
     """The giver and the takers hold R on the counter words; the join hands those shares to CTA 2, whose reset
     holds W of a later epoch, so every give and take of the word happens before the reset (C-reset-order).
     With ``initial_reset`` CTA 0 first resets each word under W from the launch; CTA 1 cannot take a share of the
-    word from the launch beside that W, so the giver hands its share to CTA 1 with the payload."""
+    word from the launch beside that W, so CTA 0 hands it one, after the reset (C-reset-order)."""
 
     @cuda_kernel(warps=2, grid=3, arch="sm_100a")
     def kernel(
@@ -30,12 +30,17 @@ def _counter_case(
         payload: txl.Tensor((words, 32), txl.u32),
         output: txl.Tensor((words, 32), txl.u32),
         terminal: txl.Tensor((1,), txl.u32),
+        started: txl.Tensor((words,), txl.u32),
     ):
         cta, warp, lane = txl.cta_id(), txl.warp_id(), txl.lane_id()
         launch = mk.link()
         ready = mk.link(mk.contracts.Counter, counter)
         joined = mk.link(mk.contracts.Counter, terminal)
         mk.give(joined, -1, at=(0, 0), owns=(), completion="init")
+        reset = mk.link(mk.contracts.Counter, started)
+        if initial_reset:
+            for word in range(words):
+                mk.give(reset, -1, at=(word, 0), owns=(), completion="init")
         if bad_reset is not None:
 
             def corrupt_init(*, at=None):
@@ -72,6 +77,9 @@ def _counter_case(
                             mk.take(launch, word, owns=W(counter[word : word + 1]))
                             mk.init(ready, at=word)
                             mk.give(launch, word, owns=W(counter[word : word + 1]))
+                        with mk.task("hand_word", word):
+                            mk.take(launch, word, owns=R(counter[word : word + 1]))
+                            mk.give(reset, word, at=(word, 1), owns=R(counter[word : word + 1]))
             for word in range(words):
                 with mk.task("source_word", word):
                     with txl.if_(lane == 0), txl.then_():
@@ -83,35 +91,18 @@ def _counter_case(
                     )
                     txl.cuda.warp_sync()
                     with txl.if_(lane == 0), txl.then_():
-                        if initial_reset:
-                            mk.give(
-                                ready,
-                                word,
-                                at=(word, 32),
-                                owns=(W(payload[word, :]), R(counter[word : word + 1])),
-                                weight=32,
-                            )
-                        else:
-                            mk.give(ready, word, at=(word, 32), owns=W(payload[word, :]), weight=32)
-                            mk.give(launch, word, owns=R(counter[word : word + 1]))
+                        mk.give(ready, word, at=(word, 32), owns=W(payload[word, :]), weight=32)
+                        mk.give(launch, word, owns=R(counter[word : word + 1]))
         with txl.if_((cta == 1) & (warp == 0)), txl.then_():
             for word in range(words):
                 with mk.task("consume_word", word):
-                    if initial_reset:
-                        mk.take(
-                            ready,
-                            word,
-                            at=(word, 32),
-                            owns=(
-                                R(payload[word, lane : lane + 1]),
-                                R(counter[word : word + txl.Select(lane == 0, 1, 0)]),
-                            ),
-                        )
-                    else:
-                        with txl.if_(lane == 0), txl.then_():
+                    with txl.if_(lane == 0), txl.then_():
+                        if initial_reset:
+                            mk.take(reset, word, at=(word, 1), owns=R(counter[word : word + 1]))
+                        else:
                             mk.take(launch, word, owns=R(counter[word : word + 1]))
-                        txl.cuda.warp_sync()
-                        mk.take(ready, word, at=(word, 32), owns=R(payload[word, lane : lane + 1]))
+                    txl.cuda.warp_sync()
+                    mk.take(ready, word, at=(word, 32), owns=R(payload[word, lane : lane + 1]))
                     mk.take(launch, word, owns=W(output[word, lane : lane + 1]))
                     value = txl.local_scalar("uint32")
                     txl.ptx.ld.global_.u32(value, payload.ptr_to([word, lane]))
@@ -158,6 +149,7 @@ def _counter_case(
         payload=np.zeros((words, 32), np.uint32),
         output=np.zeros((words, 32), np.uint32),
         terminal=np.zeros(1, np.uint32),
+        started=np.zeros(words, np.uint32),
     )
 
 

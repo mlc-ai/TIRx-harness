@@ -248,8 +248,8 @@ impl LaunchState {
     }
 
     /// C-reset-order: an event of `warp`'s `lane` on the word follows the reset that began its counting segment.
-    /// `observed`: the lane observed a write of the segment, its own give or one its take acquired, which follows
-    /// the reset. Otherwise the lane is ordered after the reset (`word_ordered_after`), or holds a share of the word
+    /// `observed`: the lane observed a write of the segment, its own give or one an earlier take of it acquired, which
+    /// follows the reset. Otherwise the lane is ordered after the reset (`word_ordered_after`), or holds a share of the word
     /// from a later epoch than the reset's W, which exists only after the reset returned it.
     fn after_reset(&self, warp: usize, lane: usize, span: &crate::PhysicalByteSpan, reset: &counter::Reset, observed: bool, what: &str) -> Result<(), CheckFailure> {
         let entry = self.instance_of(warp, lane);
@@ -455,8 +455,16 @@ impl LaunchState {
             let o = guard(&occurrence);
             (o.id, o.init)
         };
-        // After a reset the take's accepted write is a give of the reset's segment (`WordLog::take`), which follows
-        // the reset (C-reset-order), and the take acquires it.
+        // After a reset the take's accepted write is a give of the reset's segment (`WordLog::take`). Its polls follow
+        // the reset too (C-reset-order): one before it could read a value of the segment it ends.
+        let (resets, observed) = {
+            let words = self.words_of(&span);
+            let log = &words.logs[&span];
+            (log.segment_resets.clone(), words.observed.get(&(span, warp, lane)).is_some_and(|&index| index >= log.segment_start()))
+        };
+        for reset in &resets {
+            self.after_reset(warp, lane, &span, reset, observed, &format!("the take of {label}"))?;
+        }
         let event = {
             let entry = self.instance_of(warp, lane);
             let pos = self.word_event_pos(warp, mask);

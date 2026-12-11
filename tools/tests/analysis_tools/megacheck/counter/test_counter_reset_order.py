@@ -7,7 +7,7 @@ import pytest
 
 import tirx_kernels.tirx_lite as txl
 from tests.analysis_tools.megacheck.counter.test_counter_init_words import _counter_case
-from tests.analysis_tools.megacheck.support import cuda_kernel
+from tests.analysis_tools.megacheck.support import cuda_kernel, init_barriers
 from tirx_harness import megacheck as mk
 from tirx_harness.megacheck.check import check
 from tirx_harness.megacheck.permission import R, W
@@ -146,6 +146,40 @@ def _relay_through_a_counter(*, relay_tid):
     return kernel.func, dict(counter=np.zeros(1, np.uint32), signal=np.zeros(1, np.uint32))
 
 
+def _start_reset_before_the_give(*, joined):
+    """Thread 0 resets the word and gives it; thread 32 takes that give, after the reset in every schedule only if
+    ``joined``: a fast thread 32 polls the word before the reset."""
+
+    @cuda_kernel(warps=2, grid=1, arch="sm_100a")
+    def kernel(counter: txl.Tensor((1,), txl.u32)):
+        tid = txl.thread_id()
+        pool = txl.smem_pool()
+        bar = txl.MBarrier(pool, 1)
+        pool.commit()
+        init_barriers((bar, 1))
+        launch = mk.link()
+        ready = mk.link(mk.contracts.Counter, counter)
+        started = mk.link(mk.contracts.Mbarrier, bar)
+        with txl.if_(tid == 0), txl.then_():
+            with mk.task("give", 0):
+                mk.take(launch, 0, owns=W(counter[:]))
+                mk.init(ready, at=0)
+                mk.give(started, 0, at=(0, 0), owns=())
+                mk.give(ready, 0, at=(0, 1), owns=())
+                mk.give(launch, 0, owns=W(counter[:]))
+        with txl.if_(tid == 32), txl.then_():
+            with mk.task("take", 0):
+                if joined:
+                    mk.take(started, 0, at=(0, 0), owns=())
+                # Both polls come after the reset here: the order, not the schedule, is missing.
+                spin = txl.local_scalar("int32", init=0)
+                with txl.serial(256, unroll=False):
+                    txl.assign(spin, spin + 1)
+                mk.take(ready, 0, at=(0, 1), owns=())
+
+    return kernel.func, dict(counter=np.full(1, 5, np.uint32))
+
+
 # Which consequence of the unordered reset is reported first depends on the order the clusters run in: without
 # the join the reset store holds no permission at all; without the ordering CTA 2's take can be satisfied by the
 # word's launch value before the reset and any give.
@@ -194,6 +228,12 @@ CHAIN_CASES = [
         "relay_by_another_lane",
         lambda: _relay_through_a_counter(relay_tid=1),
         r"C-reset-order: the reset of .* follows no take",
+    ),
+    ("take_after_join", lambda: _start_reset_before_the_give(joined=True), None),
+    (
+        "take_without_join",
+        lambda: _start_reset_before_the_give(joined=False),
+        r"C-reset-order: the take of .* by warp 1 lane 0",
     ),
     (
         "second_store_without_join",

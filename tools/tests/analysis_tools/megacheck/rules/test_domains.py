@@ -331,27 +331,35 @@ def test_a_global_buffer_returns_across_clusters():
 
 
 def _per_lane_reset(giver, synced):
-    """Each lane resets its own word, holding no permission on it; lane ``giver`` gives word 5, which CTA 1 takes.
+    """Each lane resets its own word, holding no permission on it; lane ``giver`` gives word 5, which warp 1 takes.
     The give follows lane 5's reset by program order, or within the Tile after a ``__syncwarp``; the take follows
-    it through the give it acquires (C-reset-order)."""
+    it through another handoff (C-reset-order)."""
 
-    @cuda_kernel(warps=1, grid=2, check_ir=False)
+    @cuda_kernel(warps=2, grid=1, check_ir=False)
     def kernel(x: txl.Tensor((32,), txl.i32), words: txl.Tensor((32,), txl.i32)):
-        cta = txl.cta_id()
+        warp = txl.warp_id()
         lane = txl.lane_id()
+        pool = txl.smem_pool()
+        bar = txl.MBarrier(pool, 1)
+        pool.commit()
+        init_barriers((bar, 1))
         launcher = mk.link()
         flags = mk.link(mk.contracts.Counter, words)
-        with txl.if_(cta == 0), txl.then_():
+        reset = mk.link(mk.contracts.Mbarrier, bar)
+        with txl.if_(warp == 0), txl.then_():
             with mk.task("produce"):
                 mk.init(flags, at=lane)
+                with txl.if_(lane == 5), txl.then_():
+                    mk.give(reset, 0, at=(0, 0), owns=())
                 if synced:
                     txl.cuda.warp_sync()
                 with txl.if_(lane == giver), txl.then_():
                     mk.take(launcher, 0, owns=x)
                     txl.ptx.st.global_.s32(x.ptr_to([0]), txl.int32(1))
                     mk.give(flags, 0, at=(5, 1), owns=x)
-        with txl.if_(txl.And(cta == 1, lane == 0)), txl.then_():
+        with txl.if_(txl.And(warp == 1, lane == 0)), txl.then_():
             with mk.task("consume"):
+                mk.take(reset, 0, at=(0, 0), owns=())
                 mk.take(flags, 0, at=(5, 1), owns=x)
                 txl.ptx.st.global_.s32(x.ptr_to([0]), txl.int32(2))
 

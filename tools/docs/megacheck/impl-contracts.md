@@ -399,10 +399,10 @@ returns only if the required givers can execute while t spins (C-progress).
 - **C-round.** Successive handoffs on w use increasing targets. A give to a later handoff is ordered after
   completion of the preceding one; `at=(word, target)` identifies the actual handoff, independently of its logical id.
 - **C-reset-order.** Each reset of w and each other event on w are ordered by happens-before through real
-  synchronization: a give's release RMW, and a take's successful read. The take's earlier polls may overlap a
-  reset; both are strong accesses, and a value below the target is discarded. The reset is no synchronization
-  itself: it publishes nothing, and no acquire is ordered through it. Data that later users read is ordered by
-  the gives and takes, or by other boundaries.
+  synchronization: a give's release RMW, and a take's polls. A take after a reset is issued after it: a poll before
+  the reset could read a value of the segment it ends, which may reach the target. The give the take reads does not
+  order the polls before that read. The reset is no synchronization itself: it publishes nothing, and no acquire is ordered
+  through it. Data that later users read is ordered by the gives and takes, or by other boundaries.
 - **C-reset.** If w counts from an undeclared launch value and is used again after this launch, the launch's last
   event on w is a reset to that value. A launch value declared by an initial give needs no reset: the host, or the
   previous launch's gives that the declaration names, provide it. A word reset at the start of the launch needs no
@@ -435,7 +435,7 @@ not as a happens-before condition; a schedule that does not exhibit the violatio
 | C-count | trace | actual positive RMW increments and wait predicates; share conservation at the take; launch-end reconciliation of the accepted write position against cumulative gives through the target |
 | C-round | trace | the accepted position of each take against the gives registered through its target |
 | C-reset, presence | yes | at launch end, a word with gives that counted from its launch value must have been reset by the boundary's `init` after its last give, unless an initial give at target b declares the word's launch value; C-launch still verifies the actual value b |
-| C-reset-order | yes | on the events: a give at its RMW, a take at its successful read, each store of a reset. Each store must follow every give and take of the segment it ends: it follows a take of the last write, and each other take precedes it or a give of that take's lanes; or its W is of a later epoch than every share those events held. Each give and take of the next segment must follow every store: a take acquires a give of the segment; a give's lane observed one, or follows the stores, or holds a share of a later epoch than the reset's W. One event follows another when their lanes are one thread, are ordered within their Tile instance, or, within a cluster, the earlier lane released a handoff after it that the later lane took before (`tools/tests/analysis_tools/megacheck/counter/test_counter_reset_order.py`) |
+| C-reset-order | yes | on the events: a give at its RMW, a take at its polls (the successful read is the last), each store of a reset. Each store must follow every give and take of the segment it ends: it follows a take of the last write, and each other take precedes it or a give of that take's lanes; or its W is of a later epoch than every share those events held. Each give and take of the next segment must follow every store: before it, its lane observed a give of that segment (its own, or one an earlier take of the lane acquired), or the lane follows the stores, or holds a share of a later epoch than the reset's W. One event follows another when their lanes are one thread, are ordered within their Tile instance, or, within a cluster, the earlier lane released a handoff after it that the later lane took before (`tools/tests/analysis_tools/megacheck/counter/test_counter_reset_order.py`) |
 | C-reset, store | yes | one GPU-scope strong store of 0 to each declared word per resetting lane; a weak or CTA-scope store, a nonzero value, another word or a second store is an error |
 | C-progress | yes | `num_sm` residency; an unschedulable giver is a reported deadlock |
 
