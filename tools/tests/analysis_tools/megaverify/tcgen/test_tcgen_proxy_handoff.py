@@ -96,7 +96,7 @@ def kernel_case(wait=True, last=True, fence=False):
 
 @pytest.mark.parametrize("last", [False, True])
 def test_completed_tcgen_read_before_a_generic_overwrite_needs_no_fence(last):
-    # User, 2026-11-23: a generic write after an async-proxy read needs no proxy fence; nothing is reported.
+    # A generic write after an async-proxy read needs no proxy fence; nothing is reported.
     clean(check(*kernel_case(last=last)))
 
 

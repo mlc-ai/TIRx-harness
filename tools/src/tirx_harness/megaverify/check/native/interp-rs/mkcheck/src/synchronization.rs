@@ -428,7 +428,7 @@ impl LaunchState {
                 "an mbarrier wait at {scope:?} scope in CTA {cta} (warp {warp}) synchronizes with an arrival of another CTA at a scope that does not contain both"
             ));
         }
-        // W-scope (user, 2026-11-21): the wait acquires every arrival of the cluster, `.cta` scope included.
+        // W-scope: the wait acquires every arrival of the cluster, `.cta` scope included.
         let keys = self.mbarrier_wait_keys(barrier, acquired, cta, MemoryScope::Cluster)
             .into_iter()
             .chain(self.cluster_ctas(cta).filter(|&other| other != cta).map(|other| SyncKey {

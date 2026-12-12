@@ -3,7 +3,7 @@ One execution, as the engine's effects state it (docs/effect-contract.md), restr
 generic memory, barrier generations (mbarrier, named barrier), strong operations (Counter words, other
 atomics), asynchronous operations (TMA, bulk copy, cp.async, tcgen05), takes and gives, and accesses outside every task instance
 (Residual), the generic and async proxies, memory fences, and the scopes of word operations and fences.
-An mbarrier's arrive and wait synchronize whatever their scope (owner, 2026-11-21: a too-narrow scope there is a
+An mbarrier's arrive and wait synchronize whatever their scope (a too-narrow scope there is a
 warning).
 
 An asynchronous operation is a thread of its own (an agent), attributed to the instance that issued it. Its
@@ -14,23 +14,23 @@ release arrive for each barrier generation its completion lands on; and `done`. 
 also has the issuing thread's commit marker as a participant. Issuing orders the
 issuer's earlier events before the agent's events (`Before`), but not through the agent's completion: the
 completion releases only the agent's own accesses (PTX 8.9.1.1), what the issuer acquired from another thread before
-the issue (`HB.carry`, #77), and, for an async-proxy agent, the issuer's events before a proxy fence before the issue
-(`HB.fenced`, #85).
+the issue (`HB.carry`), and, for an async-proxy agent, the issuer's events before a proxy fence before the issue
+(`HB.fenced`).
 
 tcgen05 is read the same way. `mma` and `cp` are agents that read their shared-memory operands and access Tensor
 Memory; a warp-collective `ld` or `st` is one agent per lane. A `commit` is an agent that observes the operations
-it tracks and the `done` of the previous commit of its thread (#125: a thread's commits arrive in the order issued, of
+it tracks and the `done` of the previous commit of its thread (a thread's commits arrive in the order issued, of
 any kind, a premise), then holds a `completion="tcgen05"` give and arrives. Pairs of PTX's pipeline table (9.7.18.6.2, with its operand conditions; scale-factor reads count as A
 reads, an assumption) issued by one thread are read as the later operation observing the earlier at its start: `done`
-for a row from a write or the accumulator, `doneRead` for a row from reads only; `st`/`ld` rows are not read (#101);
+for a row from a write or the accumulator, `doneRead` for a row from reads only; `st`/`ld` rows are not read;
 other pairs add nothing. `wait::ld` and `wait::st` are observations by the issuing thread. A `tcgen05.ld`'s read is
-ordered by its issuing thread's program order (#123, owner 2026-12-04, a premise: PTX orders a load before the
+ordered by its issuing thread's program order (a premise: PTX orders a load before the
 instructions that use its destination registers; the events do not show which those are, so every later event is taken
 to be one): the thread observes the load's reads (`observe t true`) right after the issue, and `wait::ld` its
 completion; a write or give of the bytes the read is before only through that order, not after the `wait::ld`, is a
 warning (`LdWarning`). `tcgen05.dealloc` (warp-wide) is one write, by the lowest
 active lane, of the bytes it frees in its own CTA's Tensor Memory. tcgen05 fences add no
-edge: a missing fence is a warning (owner, 2026-11-21).
+edge: a missing fence is a warning.
 
 HB is per byte: a memory fence restricted to a state space (`fence.release.sync_restrict::shared::cta`) orders only
 that space's bytes (PTX 9.7.13.4). A scoped release or acquire fence synchronizes only with the threads its scope
@@ -97,12 +97,12 @@ inductive Op where
   | arrive (obj : Obj) (gen : Nat) (release : Bool) (scope : Scope := .cluster)
   /-- A wait that returned having observed generation `gen` complete. A failed test is no event; a wait on the phase
   that counts as complete right after `mbarrier.init` is `initWait`. `bar.warp.sync` is read as a release arrive and
-  an acquire wait of each participating lane, on one generation of the object of its warp and mask (owner,
-  2026-12-02, #80 a: the syncs of two masks, as on the two sides of a branch, are not generations of one object). A warp collective (`elect.sync`,
+  an acquire wait of each participating lane, on one generation of the object of its warp and mask (the
+  syncs of two masks, as on the two sides of a branch, are not generations of one object). A warp collective (`elect.sync`,
   `shfl/vote/match/redux.sync`, a `.sync.aligned` instruction) is read as a relaxed arrive and a relaxed wait of each
   member lane on an object of its own (`execOnly`, one generation, waits for the lane's own arrive). The rendezvous
   right after a `tcgen05.alloc` is a release arrive and an acquire wait of each lane, on an object that orders the
-  bytes the alloc writes its address to (#86). -/
+  bytes the alloc writes its address to. -/
   | wait (obj : Obj) (gen : Nat) (acquire : Bool) (scope : Scope := .cluster)
   /-- A parity wait that returned having observed the phase already complete after `mbarrier.init` (the engine's
   `gen = None`). It acquires nothing; it is an event only so that another timing of the same program can be compared
@@ -203,15 +203,16 @@ structure Execution where
   /-- The launch link's handoffs (a give returning bytes to the launch, a take from it); every other handoff is a
   link's between instances. -/
   launchHandoff : Handoff → Bool := fun _ => false
-  /-- task 之外的 `completion="init"` give：开局就声明"handoff `h` 交出这些字节"（ring 的第一轮靠它拿权限）。它不发指令，
-  也没有 HB，所以不是事件，是程序事实。 -/
+  /-- A `completion="init"` give outside the tasks: declares at the start that handoff `h` gives these bytes (the first
+  round of a ring takes its permissions from it). It issues no instruction and has no HB, so it is a fact of the
+  program, not an event. -/
   initGives : List (Handoff × List (Perm × Loc)) := []
   /-- The words of a sense-reversing grid barrier (`Counter(sense=True)`). The spec counts such a word without bound
   (`value`, `launchValue`, the targets); the hardware word is that count mod 2^32, and a take's poll tests whether bit
   31 differs from bit 31 of what its thread's last read-modify-write of a sense word read (`Execution.LastSenseRmw`):
   the contract keeps that value itself, so no program chooses it. `SenseFixed` makes that test the count test
   `value ≥ target` of every other Counter take. Round `r` is handoff `r` of the sense link, bound to the target
-  `launchValue + (r + 1) · 2^31` (its `at=(word, A)` names the givers; decision #113 b). -/
+  `launchValue + (r + 1) · 2^31` (its `at=(word, A)` names the givers). -/
   senseWord : Loc → Bool := fun _ => false
   /-- The words of a single-writer publication Counter (`Counter(publication=...)`): `some false` for `ge` (a take
   polls until the word reaches its target), `some true` for `eq` (until the word equals it). The writer's release
@@ -227,7 +228,7 @@ structure Execution where
   ldAgents : List Thread := []
   /-- The value each strong write leaves in its word; each word's value when the launch starts, and the value an
   initial give declares for it (`completion="init"`). A sense word has no initial give: its declared value is its
-  launch value, the sense contract being its declaration (decision #113 a). -/
+  launch value, the sense contract being its declaration. -/
   value : Event → Int := fun _ => 0
   launchValue : Loc → Int := fun _ => 0
   declared : Loc → Option Int := fun _ => none
@@ -257,7 +258,7 @@ structure Execution where
   /-- Whether lane `t` took part in step `k` of its warp (the step's active mask). An agent is in no lane's warp. -/
   active : Thread → Nat → Bool := fun _ _ => true
   /-- The objects that order execution only (warp collectives) and the bytes they do not order: their arrives and
-  waits order Tensor Memory, and (#86, owner 2026-11-28) the rendezvous right after a `tcgen05.alloc` orders the bytes
+  waits order Tensor Memory, and the rendezvous right after a `tcgen05.alloc` orders the bytes
   the alloc writes its address to (one write by the lowest lane, before that rendezvous), no other memory. -/
   execOnly : Obj → Loc → Bool := fun _ _ => false
   /-- Each thread's CTA and cluster; an agent's are those of the thread that issued it. -/
@@ -266,23 +267,23 @@ structure Execution where
   /-- The memory each byte is in, and the cluster of each CTA. -/
   region : Loc → Region := fun _ => .global
   ctaCluster : Nat → Nat := fun _ => 0
-  /-- The launch's threads (not agents): the design's forgetting asks which of them may still take a byte (#103). -/
+  /-- The launch's threads (not agents): the design's forgetting asks which of them may still take a byte. -/
   threads : List Thread := []
   /-- The CTA whose Tensor Memory a byte is in (`none`: not Tensor Memory, or not known). -/
   tmemCta : Loc → Option Nat := fun _ => none
   /-- Each thread's last event's `idx`, once the engine reports the thread done (`none`: not known). -/
   lastIdx : Thread → Option Nat := fun _ => none
   /-- Per instance and thread, the `idx` of the thread's last event in the instance, and `0` for a thread with no event
-  in it (#120), once the engine reports that the thread has left it (`none`: not known). For a task declaring
-  `warps=N` (#104) the engine reports a warp's threads when the warp enters another item of the task or exits, except
+  in it, once the engine reports that the thread has left it (`none`: not known). For a task declaring
+  `warps=N` the engine reports a warp's threads when the warp enters another item of the task or exits, except
   the lanes of a diverged warp still in the item at that step (entered and not exited), which it reports at the first
-  such step at which they are not in it (#120); once N warps have entered the instance, the threads of the other
-  warps of its cluster, which send no event of it (#104, #120); and if the task declares `lanes=1`, at a warp's first
-  entry into an instance the lanes it left out, which send no event of it either (#118). The engine reports an error if
+  such step at which they are not in it; once N warps have entered the instance, the threads of the other
+  warps of its cluster, which send no event of it; and if the task declares `lanes=1`, at a warp's first
+  entry into an instance the lanes it left out, which send no event of it either. The engine reports an error if
   a reported thread enters the instance after all (more warps than declared, a warp or lane entering again an item it
   left, another lane of a `lanes=1` item). -/
   instLast : Inst → Thread → Option Nat := fun _ _ => none
-  /-- Per agent, once the engine reports it (at its `doneRead`, #117): that event's `idx` and the bytes the agent may
+  /-- Per agent, once the engine reports it (at its `doneRead`): that event's `idx` and the bytes the agent may
   still access, give or take after it (its writes and its completion gives' bytes; `none`: not known). -/
   footAfter : Thread → Option (Nat × List Loc) := fun _ => none
   /-- The cluster whose threads an instance's are (`none`: not known). -/
@@ -291,7 +292,7 @@ structure Execution where
   silent : Thread → Bool := fun _ => false
 
 /-- A fence of state space `sp`, executed by thread `t`, orders byte `l`. Tensor Memory is always included: its
-order across threads is the tcgen05 fences' business (a warning, owner 2026-11-21), as in the Rust. -/
+order across threads is the tcgen05 fences' business (a warning), as in the Rust. -/
 def Execution.fenceCovers (es : Execution) (sp : FenceSpace) (t : Thread) (l : Loc) : Bool :=
   match sp, es.region l with
   | _, .tmem => true
@@ -336,7 +337,7 @@ structure IsExecution (es : Execution) : Prop where
   /-- An agent is attributed to the instance that issued it. -/
   issueInInst : ∀ i ∈ es.events, ∀ b ∈ es.events, i.op = .issue b.thread → i.inst = b.inst
   /-- No two writes of a word take one coherence position (a position is a write's rank in the word's coherence
-  order, #96). -/
+  order). -/
   coUnique : ∀ a ∈ es.events, ∀ b ∈ es.events, ∀ w c rel rel' rmw rmw' s s',
     a.op.wordWrite = some (w, c, rel, rmw, s) → b.op.wordWrite = some (w, c, rel', rmw', s') → a = b
 
@@ -352,7 +353,7 @@ def RmwChain (es : Execution) (w k r : Nat) (sb : Scope) (b : Event) : Prop :=
 /-- `x` is where `a`'s thread releases byte `l` for `a` (scope `sx`): `a` itself if it is a release (scope `sa`),
 or a release fence of its thread before it whose state space holds `l` (a release pattern, PTX 8.8). For a Tensor
 Memory byte `a` itself always is: across threads its order is the tcgen05 fences' business, a missing one a
-warning (owner, 2026-11-21), and a relaxed arrive with those fences is PTX's own pattern (9.7.16.6.4.4). -/
+warning, and a relaxed arrive with those fences is PTX's own pattern (9.7.16.6.4.4). -/
 def RelPoint (es : Execution) (l : Loc) (x a : Event) (rel : Bool) (sa sx : Scope) : Prop :=
   (x = a ∧ (rel = true ∨ es.region l = .tmem) ∧ sx = sa) ∨
     (x ∈ es.events ∧ x.thread = a.thread ∧ x.idx < a.idx ∧
@@ -369,7 +370,7 @@ def AcqPoint (es : Execution) (l : Loc) (b y : Event) (acq : Bool) (sb sy : Scop
 def Execution.IssuedAfter (es : Execution) (y b : Event) : Prop :=
   b ∈ es.events ∧ b.op.isAccess = false ∧ ∃ i ∈ es.events, i.thread = y.thread ∧ y.idx < i.idx ∧ i.op = .issue b.thread
 
-/-- #85 (owner, 2026-11-27): `f` is a generic-to-async proxy fence whose state space holds `l`, of the thread that,
+/-- `f` is a generic-to-async proxy fence whose state space holds `l`, of the thread that,
 after it, issues the async-proxy agent of the synchronization event `b`: the thread's events before the fence reach the
 agent's synchronization events (PTX: the fence orders them before the thread's later async-proxy operations). -/
 def Execution.FencedIssue (es : Execution) (l : Loc) (f b : Event) : Prop :=
@@ -395,12 +396,12 @@ inductive SyncEdge (es : Execution) (l : Loc) : Event → Event → Prop where
 
 /-- Contract §6, for byte `l`: program order; from the release point of an arrive to the acquire point of a wait
 of the same generation, a fence's scope holding the other end (the arrive's and wait's own scopes are not looked
-at, owner 2026-11-21); from the release point of a word's write to the acquire point of a read that observed it or
+at); from the release point of a word's write to the acquire point of a read that observed it or
 a later write of its release sequence (`RmwChain`), the two points morally strong; an operation's completion (of its reads) to its
-observation; and (#77, owner 2026-11-27) from what a thread acquired from another thread to the synchronization events of
+observation; and from what a thread acquired from another thread to the synchronization events of
 an agent it issues after that: an agent carries what its issuing thread acquired before the issue, not the thread's
-own earlier events (#29: its completion releases only its own accesses), except those a proxy fence orders before the
-issue (#85, `FencedIssue`). -/
+own earlier events (its completion releases only its own accesses), except those a proxy fence orders before the
+issue (`FencedIssue`). -/
 inductive HB (es : Execution) (l : Loc) : Event → Event → Prop where
   | po {a b : Event} :
       a ∈ es.events → b ∈ es.events → a.thread = b.thread → a.idx < b.idx → HB es l a b

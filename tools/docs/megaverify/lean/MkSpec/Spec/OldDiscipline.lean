@@ -1,9 +1,10 @@
 import MkSpec.Spec.OneHop
 
 /-!
-原来的纪律 D：拿任意两个实例来比（`separated`、`reaches`、`proxyFenced`）。现在的 D 是一手交接的规则（`Spec/OneHop.lean`）；原来的只剩
-一个用处：`Complete` 只要求规则接受两个 D 都满足的执行（`Spec/Discipline.lean`），因为已经证明做得到的规则集（`Design/Pilot.lean`）
-是按原来的 D 写的。
+The earlier discipline D: it compares any two instances (`separated`, `reaches`, `proxyFenced`). The current D is the
+one-hop rules (`Spec/OneHop.lean`); the earlier one has a single use left: `Complete` requires the rules to accept only
+executions that satisfy both (`Spec/Discipline.lean`), because the rule set already shown to be implementable was
+written against the earlier D.
 -/
 
 namespace MkSpec
@@ -15,7 +16,7 @@ def ReleasedWith (es : Execution) (R : Order) (i : Inst) (l : Loc) (h : Handoff)
 
 abbrev Released (es : Execution) := ReleasedWith es (XHB es)
 
-/-- Instance `i` gave `l` to `h` after its take `ti` through a give that happens before `t` (#75: one give suffices;
+/-- Instance `i` gave `l` to `h` after its take `ti` through a give that happens before `t` (one give suffices;
 `reaches` then asks each access before the gives to precede `t` through one of them). -/
 def ReleasedSome (es : Execution) (R : Order) (i : Inst) (l : Loc) (h : Handoff) (ti t : Event) : Prop :=
   ∃ g, GiveOf es i h l g ∧ ¬ R l g ti ∧ R l g t
@@ -58,7 +59,7 @@ byte is in Tensor Memory and the event is an access after the taking instance ga
     j ≠ i → (m = .write ∨ q = .write) → R l g t → ∃ g', GiveOf es i h l g' ∧ R l a g' ∧ R l g' t
 
 /-- The discipline, over `XHB`: inside a cluster every edge every timing has, between clusters only a Counter
-handoff's own edges for the bytes it passes (owner, 2026-11-26, #19). -/
+handoff's own edges for the bytes it passes. -/
 abbrev Disciplined (es : Execution) : Prop := DisciplinedWith es (XHB es)
 
 end MkSpec

@@ -49,6 +49,6 @@ def test_record_all_real_generic_sources_survive_acquisition_merge(scope, index)
         num_sm=4,
     ).to_dict()
     print("MULTIPLE_SCOPE_REPRO", scope, index, report["verdict"], flush=True)
-    # W-scope (user, 2026-11-21): a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
+    # W-scope: a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
     assert report["verdict"] == "clean", report
     assert any("accepted: W-scope" in w for w in report["warnings"]) == (scope == "cta"), report

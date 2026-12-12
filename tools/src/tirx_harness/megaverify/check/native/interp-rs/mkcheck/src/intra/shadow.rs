@@ -681,7 +681,7 @@ impl ShadowAccess<'_> {
                 TCGEN_EXEMPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             if tcgen.is_some() && cell.tcgen_seed.is_some_and(|(set, _)| !after_fence_ok(&seed_sets[set])) && !exempted {
-                // W-tcgen (user, 2026-11-21): no tcgen05.fence::after_thread_sync after the take; the take orders it.
+                // W-tcgen: no tcgen05.fence::after_thread_sync after the take; the take orders it.
                 self.warnings.borrow_mut().push((
                     TCGEN_UNFENCED,
                     format!("{what} of {} by {} in {label}: no tcgen05.fence::after_thread_sync after the take", at(), view.name(issuer)),
@@ -773,7 +773,7 @@ impl ShadowAccess<'_> {
                         })
                 };
                 if !compatible && !ordered(prior.stamp) && !pair(prior) && !(class != AccessClass::Read && through_read()) {
-                    // W-tcgen (user, 2026-11-21/23): the earlier tcgen05 work's completion reaches this lane (a
+                    // W-tcgen: the earlier tcgen05 work's completion reaches this lane (a
                     // commit's barrier, its issuing lanes' wait::ld/st, carried as `tcgen_unfenced`), but no
                     // fence::before/after_thread_sync orders it in the TCGEN order. A missing wait stays an error.
                     let synced = tcgen.is_some()
@@ -872,7 +872,7 @@ impl ShadowAccess<'_> {
                     // Ordered after the TMA's completion: PTX 9.7.9.26.1 makes only a modification before it undefined.
                     continue;
                 }
-                // User, 2026-11-23: a generic write after an async-proxy read needs no proxy fence.
+                // A generic write after an async-proxy read needs no proxy fence.
                 if !bridged(prior) && !(prior.class == AccessClass::Read && prior.proxy == Proxy::Async && proxy == Proxy::Generic) {
                     return Err(Fault::Error(format!(
                         "unordered {}/{} on {} in {label}: no proxy fence between the {} access by {} and this {} access by {} (cross-proxy without a proxy fence)",

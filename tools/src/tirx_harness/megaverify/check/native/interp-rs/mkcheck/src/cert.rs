@@ -230,7 +230,7 @@ impl Occurrence {
     }
 
     /// M-pos holds by the binding the take was matched by; this checks M-scope
-    /// (impl-contracts §1). Returns the W-scope warnings: cross-CTA handoffs at `.cta` scope (user, 2026-11-21).
+    /// (impl-contracts §1). Returns the W-scope warnings: cross-CTA handoffs at `.cta` scope.
     pub(super) fn check_take(&self, check: &ScopeCheck<'_>) -> Result<Vec<String>, String> {
         let mut warnings = Vec::new();
         if self.init {

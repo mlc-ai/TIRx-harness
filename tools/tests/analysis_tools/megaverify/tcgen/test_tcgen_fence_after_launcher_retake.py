@@ -20,7 +20,7 @@ from tests.analysis_tools.megaverify.support import (
 from tirx_harness import megaverify as mk
 
 FENCE = r"M-tcgen"
-# W-tcgen (user, 2026-11-21): a missing tcgen05 fence or wait with the synchronization in place is a warning.
+# W-tcgen: a missing tcgen05 fence or wait with the synchronization in place is a warning.
 UNFENCED = r"accepted: W-tcgen"
 
 

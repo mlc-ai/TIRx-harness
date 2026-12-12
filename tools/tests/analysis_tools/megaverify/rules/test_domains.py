@@ -207,13 +207,13 @@ def _remote_handoff(*, read):
 
 
 def test_generic_data_read_by_the_other_cta_at_cta_scope_is_a_warning():
-    # W-scope (user, 2026-11-21): a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
+    # W-scope: a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
     report = check(_remote_handoff(read=True), {"x": np.zeros(1, dtype=np.int32)}, workers=2)
     warning(report, r"accepted: W-scope")
 
 
 def test_a_narrow_handoff_of_written_data_is_a_warning_even_unread():
-    # W-scope (user, 2026-11-21): a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
+    # W-scope: a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
     report = check(_remote_handoff(read=False), {"x": np.zeros(1, dtype=np.int32)}, workers=2)
     warning(report, r"accepted: W-scope")
 
@@ -257,7 +257,7 @@ def _remote_read_return(*, scope):
 
 
 def test_a_returned_read_at_cta_scope_is_a_warning():
-    # W-scope (user, 2026-11-21): a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
+    # W-scope: a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
     warning(check(*_remote_read_return(scope="cta"), workers=2), r"accepted: W-scope")
 
 

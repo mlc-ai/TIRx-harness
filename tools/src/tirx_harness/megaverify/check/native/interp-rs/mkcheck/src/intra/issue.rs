@@ -31,7 +31,7 @@ impl Instance {
                     let span = &span;
                     self.authorize(p, span, class, what, &who)?;
                     if tcgen.is_some() && !self.tcgen_seed_ok(p, span, actor, &pipe, index as u8, class) {
-                        // W-tcgen (user, 2026-11-21): no tcgen05.fence::after_thread_sync after the take.
+                        // W-tcgen: no tcgen05.fence::after_thread_sync after the take.
                         let site = format!("{what} of {span} by warp {warp} lane {lane} in {}: no tcgen05.fence::after_thread_sync after the take", self.label);
                         self.note_warnings([(TCGEN_UNFENCED, site)]);
                     }

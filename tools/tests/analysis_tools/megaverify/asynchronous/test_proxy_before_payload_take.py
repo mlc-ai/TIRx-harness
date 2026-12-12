@@ -78,7 +78,7 @@ def case(fence=True, prior_wait=True):
 
 
 def _no_proxy_finding(report):
-    # User, 2026-11-23: the generic write after the tcgen05.cp read (async proxy) needs no proxy fence; nothing is
+    # The generic write after the tcgen05.cp read (async proxy) needs no proxy fence; nothing is
     # reported. (The kernel deallocates without observing the copies: its lifetime error is not this test's subject.)
     data = report.to_dict()
     assert not any("proxy" in w for w in data["warnings"]), data["warnings"]

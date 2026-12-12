@@ -2,14 +2,14 @@ import MkSpec.Spec.View
 
 /-!
 The checker's verdict, for every timing of the program it ran: errors are races and protocol misuse (`ProtocolOK`),
-warnings come from owner decisions.
+warnings are patterns the checker accepts but reports.
 -/
 
 namespace MkSpec
 
-/-- W-scope (owner, 2026-11-21): an arrive by a thread and a wait of one barrier generation in different CTAs, one
+/-- W-scope: an arrive by a thread and a wait of one barrier generation in different CTAs, one
 of them with cta scope. The barrier edge still counts. An asynchronous completion's arrive is not a thread's: a
-cta-scope wait in the barrier's CTA observes it (checker-rules S4). -/
+cta-scope wait in the barrier's CTA observes it (checker-design §3.12). -/
 def ScopeWarning (es : Execution) (a b : Event) : Prop :=
   a ∈ es.events ∧ b ∈ es.events ∧ es.ctaOf a.thread ≠ es.ctaOf b.thread ∧
     (¬ ∃ i ∈ es.events, i.op = .issue a.thread) ∧
@@ -23,7 +23,7 @@ def BeforeSync (es : Execution) (l : Loc) (ia a f : Event) : Prop :=
     ((f.op = .tcgenFence true ∧ f.thread = ia.thread ∧ ia.idx < f.idx) ∨
       (f.op = .observe a.thread ∧ HB es l a f ∧ ∃ ic ∈ es.events, ic.op = .issue f.thread))
 
-/-- W-tcgen (owner, 2026-11-21): two conflicting Tensor Memory accesses of operations issued by different threads,
+/-- W-tcgen: two conflicting Tensor Memory accesses of operations issued by different threads,
 the first before the second (`Before`), with no before-sync after the first (`BeforeSync`) ordered before a
 `tcgen05.fence::after_thread_sync` of the second's issuing thread ahead of its issue. -/
 def TcgenWarning (es : Execution) (a b : Event) : Prop :=
@@ -33,7 +33,7 @@ def TcgenWarning (es : Execution) (a b : Event) : Prop :=
       ¬ ∃ f1 f2, BeforeSync es l ia a f1 ∧ f2 ∈ es.events ∧ f2.op = .tcgenFence false ∧ f2.thread = ib.thread ∧
         f2.idx < ib.idx ∧ HB es l f1 f2
 
-/-- W-tcgen at a deallocation (checker-rules W-tcgen, 释放): a Tensor Memory access, by an operation another thread
+/-- W-tcgen at a deallocation (checker-design §3.13): a Tensor Memory access, by an operation another thread
 issued, before a deallocation, with no before-sync after the access happening before the deallocation. A
 deallocation is the thread's own synchronous write, so it needs no `after_thread_sync`. -/
 def DeallocWarning (es : Execution) (a b : Event) : Prop :=
@@ -41,7 +41,7 @@ def DeallocWarning (es : Execution) (a b : Event) : Prop :=
     (¬ ∃ i ∈ es.events, i.op = .issue b.thread) ∧
     ∃ ia ∈ es.events, ia.op = .issue a.thread ∧ ia.thread ≠ b.thread ∧ ¬ ∃ f, BeforeSync es l ia a f ∧ HB es l f b
 
-/-- W-ld (#123, owner 2026-12-04): a `tcgen05.ld`'s read `a` of byte `l` and an event `x` that writes or gives `l`, with
+/-- W-ld: a `tcgen05.ld`'s read `a` of byte `l` and an event `x` that writes or gives `l`, with
 the read before `x` (spec §1.1: its issuing thread observes the read right after the issue) and the load's completion
 (`done`, which its `wait::ld` observes) not before `x`: only the issuing thread's program order orders the read before
 `x`. Through the `wait::ld` the completion also reaches the agents the thread issues after it (`HB.carry`), which the
@@ -56,12 +56,12 @@ def BulkUnwaited (es : Execution) : Prop :=
   ∃ i ∈ es.events, ∃ t, i.op = .issue t ∧ t ∈ es.bulkAgents ∧
     ¬ ∃ o ∈ es.events, o.op = .observe t false ∨ o.op = .observe t true
 
-/-- W-value (owner, 2026-11-26): an instruction whose execution or operands depend on a value timing decides (a strong
+/-- W-value: an instruction whose execution or operands depend on a value timing decides (a strong
 operation's return value, a cluster launch control response), other than a poll's exit test. Another timing may run
 other instructions, which the verdict does not cover. -/
 def ValueWarning (es : Execution) : Prop := ∃ e ∈ es.events, es.valueDependent e = true
 
-/-- W-converge (owner, 2026-11-26): `GenOrder` fails, so the barrier generations are fixed only if the lanes of a warp
+/-- W-converge: `GenOrder` fails, so the barrier generations are fixed only if the lanes of a warp
 stay together (for an execution the rules accept, `GenOrderC` holds), e.g. every lane waits but one lane, chosen once,
 arrives on the next generation. PTX's independent thread scheduling lets a lagging lane miss two phases; the verdict
 assumes it does not. -/

@@ -10,8 +10,6 @@ what the ledger accepts meets the rules, given six conditions the ledger does no
 - `MkSpec/Design/ShareLedger.lean`: the model of the ledger.
 - `MkSpec.lean`: the headline theorems.
 
-Many comments in the Lean files are in Chinese. They are left as written.
-
 ## What is proven
 
 The three theorems below use only Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`). There is no
@@ -38,8 +36,7 @@ The three theorems below use only Lean's standard axioms (`propext`, `Classical.
 ## What is not proven
 
 - The Rust code is not proven to implement the Lean model. That link rests on tests.
-- The model describes PR77's ledger as of commit `597310eb`, the original PR. It has not been updated for the commits
-  after it.
+- The model describes the ledger as of commit `597310eb`. It has not been updated for the commits after it.
 - ADD and APPEND are not covered by `Accepts.oneHop`. `Accepts` rules out ADD takes, and the model has no shared
   APPEND: an APPEND take must collect every share, as a W take does. The model also leaves out a take that names the
   same byte twice.
@@ -48,30 +45,30 @@ The three theorems below use only Lean's standard axioms (`propext`, `Classical.
 
 ## What the ledger does not check (`Shares.Unchecked`)
 
-Each field is a condition that PR77's ledger, as of `597310eb`, did not check or checked more loosely than the rule.
-The table shows whether the Rust on this branch (`d153e5a9`) now checks it. "Checked" means the Rust has a check for
+Each field is a condition that the ledger, as of `597310eb`, did not check or checked more loosely than the rule.
+The table shows whether the Rust as of `d153e5a9` checks it. "Checked" means the Rust has a check for
 the condition and a test exercises it. It does not mean the check is proven to match the field.
 
 | Field | Rule | What it requires | Rust at `d153e5a9` | Evidence |
 |---|---|---|---|---|
-| `released` | 11 | For a share taken from the launch, the take by one of the threads that got it is ordered before the share is given on. PR77 only asked whether the giving thread took the share itself, so a give at an asynchronous operation's completion was not checked. | Partly. Since `098730a1`, a give at a target completion must happen after the accesses that threads made before returning the bytes to the launch. This catches the known race: a write released only by a later asynchronous completion. Whether every case of the rule is caught has not been established. | `intra/give.rs` (the check before "a target completion releases the asynchronous operation's accesses only"); `asynchronous/test_target_give_after_launcher_return.py::test_a_write_beside_the_copy_is_not_released_by_its_completion` |
+| `released` | 11 | For a share taken from the launch, the take by one of the threads that got it is ordered before the share is given on. The ledger only asked whether the giving thread took the share itself, so a give at an asynchronous operation's completion was not checked. | Partly. Since `098730a1`, a give at a target completion must happen after the accesses that threads made before returning the bytes to the launch. This catches the known race: a write released only by a later asynchronous completion. Whether every case of the rule is caught has not been established. | `intra/give.rs` (the check before "a target completion releases the asynchronous operation's accesses only"); `asynchronous/test_target_give_after_launcher_return.py::test_a_write_beside_the_copy_is_not_released_by_its_completion` |
 | `given` | 7 | A share taken from a link was given there, or comes from an init give. | Not checked. A link take of R on bytes that were never written still succeeds once any instance has taken them from the launch, even if no one gave on that handoff. This is not a race, because the bytes were never written. | `inter.rs`, `occurrence_take`: `run.root == Some(kind)` admits the take. No commit after `597310eb` changes this. |
 | `after` | 3 | A thread that gives a share is ordered after the take of that share. | Partly. The known racy cases are checked. A joint launch take that took back a return answers for that return (`098730a1`), also when that take arrives after a link give (`9ee9b0f6`). A second take of bytes the instance already holds in part joins the share (`d153e5a9`). Still accepted: a joint give in which one giving thread is not ordered after the take while another giving thread is. In the known example this is not a race, because the handoff completes only after both threads have given. | `intra/take.rs` `retook`; `rules/test_delivery_order.py::test_a_return_through_a_joint_take_is_not_its_other_lanes_in_every_order`, `::test_a_link_give_of_a_share_another_lane_retakes_in_every_order`, `::test_a_link_give_of_bytes_another_lane_takes_too_in_every_order` |
 | `own` | 6 | When an instance takes W and counts shares it already holds, it took each of those shares before the W take. | Checked since `098730a1`. The W take's lanes must be ordered after the instance's takes of the shares it holds, and a share it already gave to another link does not count. | `intra/take.rs` `collects`, `intra/give.rs` `check_collected`; `permissions/test_w_take_counts_held_shares.py::test_a_share_another_lane_took_unordered_with_the_w_take_is_missing`, `::test_a_share_another_lane_gave_to_a_link_is_missing` |
 | `fenced` | 14 | A proxy fence that a share owes is made by the instance that receives the share, after its take. | Not checked. The Rust accepts a fence anywhere on the handoff path. Rule 14 is stricter than that by choice. | No commit after `597310eb` changes fence handling. |
 | `outside` | 19 | Accesses outside every task (the Residual) and takes of the same bytes are all reads. Freeing Tensor Memory requires every share to be given back, with every give before the free. | Partly. Since `098730a1`, a link take of bytes the Residual read or wrote is an error, as a launch take already was. Freeing Tensor Memory whose shares were not given back is still accepted. The Rust only requires that the operations using that memory have finished. | `inter.rs` `residual_conflict`, called in `occurrence_take`; `rules/test_domains.py::test_a_residual_read_of_bytes_a_link_takes_to_write_is_rejected` |
 
-Known races that the Rust on this branch still reports as clean, all with ADD and so outside `Accepts.oneHop`: two
+Known races that the Rust as of `d153e5a9` still reports as clean, all with ADD and so outside `Accepts.oneHop`: two
 CTAs adding to the same bytes with `.cta` scope; two adds of different widths; `red` and a TMA reduce on the same bytes.
 The last one cannot be shown to be a race under this spec's `RaceFree` either, because the spec has no proxy condition
 for two atomics.
 
-Two more races are reported clean in some delivery orders, as in the original PR. First, a second R take inside one
+Two more races are reported clean in some delivery orders, as in `597310eb`. First, a second R take inside one
 task after a CTA barrier: one thread takes R and gives it to link `h`, another takes R again and reads, and a third
 takes W from `h` and writes (6 of 43 delivery orders, the default one included, report clean). Second, in one warp,
 lane 0 takes R and gives it to a link, then lanes 0 and 1 take R again and lane 1 reads, while another warp takes W
 from the link and writes (about a third of the orders when the link completes late). The fixes tried so far reject
-correct mega_moe runs, so they are not in this branch, and there is no test for them yet. They have not been traced
+correct mega_moe runs, so they are not in the checker, and there is no test for them yet. They have not been traced
 to a field of `Unchecked` or to a gap between the model and the Rust.
 
 ## Build

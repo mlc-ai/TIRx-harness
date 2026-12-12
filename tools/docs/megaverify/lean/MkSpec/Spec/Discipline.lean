@@ -20,7 +20,7 @@ structure CounterFixedWith (es : Execution) (R : Order) : Prop where
     ∃ p ∈ es.events, p.thread = e.thread ∧ p.idx < e.idx ∧ p.op.isAccess = false ∧ (p = x ∨ R w x p)
   positive : ∀ e w T c, es.CounterGive e w T c → 0 < es.addend e
 
-/-- The Counter's order over `XHB`: between clusters, through the word's own edges (#19). -/
+/-- The Counter's order over `XHB`: between clusters, through the word's own edges. -/
 abbrev CounterFixed (es : Execution) : Prop := CounterFixedWith es (XHB es)
 
 theorem CounterFixedWith.mono {es : Execution} {R R' : Order} (hsub : ∀ l a b, R l a b → R' l a b)
@@ -106,7 +106,7 @@ an event of `a`'s thread from `a` on comes before `b` in `SBc`. -/
 def Execution.Earlier (es : Execution) (a b : Event) : Prop :=
   a.thread = b.thread ∧ a.idx < b.idx ∨ ∃ p ∈ es.events, p.thread = a.thread ∧ a.idx ≤ p.idx ∧ SBc es p b
 
-/-- No self handoff (owner, 2026-11-30, decomposition.md §1.3; 2026-12-02, #108): no instance both gives to and
+/-- No self handoff (decomposition.md §1.3): no instance both gives to and
 takes from one handoff, with or without bytes. On the launch, whose handoffs are related only by the bytes they name,
 read in order and by bytes: an instance takes from the launch none of the bytes it gave back to the launch earlier
 (taking from the launch and then giving back is its ordinary use; giving back some bytes and later taking others is
@@ -118,8 +118,9 @@ def NoSelfHandoff (es : Execution) : Prop :=
     (es.launchHandoff h = true → es.launchHandoff h' = true → (∃ l, (∃ p, (p, l) ∈ og) ∧ ∃ q, (q, l) ∈ ot) →
       ¬ es.Earlier g t)
 
-/-- 规则必须接受的执行：满足 D（`OneHop`），也满足原来的 D（`Disciplined`），其余前提照旧。只满足 D 的，规则可以接受也可以拒绝：
-D 的账本可以拿别的实例的访问当收尾，而规则看不到别的实例的访问。 -/
+/-- The executions the rules must accept: those that satisfy D (`OneHop`) and also the earlier D (`Disciplined`), with
+the other premises as before. One that satisfies D alone the rules may accept or reject: D's ledger may use another
+instance's accesses as a completion, and the rules do not see other instances' accesses. -/
 def Complete (R : Rules) : Prop :=
   ∀ es, IsExecution es → OneHop es → Disciplined es → ProtocolOK es → GenOrderC es → CounterFixed es → NoSelfHandoff es →
     SenseFixed es → PublicationFixed es → Clean R es

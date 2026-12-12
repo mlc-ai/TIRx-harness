@@ -82,12 +82,12 @@ def test_both_takes_with_their_own_fence_are_clean():
 
 @pytest.mark.parametrize("fences", [(False, False), (True, False)])
 def test_a_wait_without_a_later_fence_is_a_warning(fences):
-    # W-tcgen (user, 2026-11-21): a missing tcgen05 fence with the synchronization in place is a warning.
+    # W-tcgen: a missing tcgen05 fence with the synchronization in place is a warning.
     warning(check(_case(*fences)), r"accepted: W-tcgen")
 
 
 def test_the_link_has_no_fence_options():
-    # The fences are the program's own code (user, 2026-11-22: tmem removed).
+    # The fences are the program's own code.
     with pytest.raises(TypeError):
         mk.link(mk.contracts.Mbarrier, None, tmem=True)
     with pytest.raises(TypeError):

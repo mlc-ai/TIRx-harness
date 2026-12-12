@@ -129,7 +129,7 @@ def test_acquired_completion_can_be_fenced_while_permission_is_returned(
         else _run_racecheck(f, inputs, max_workers=workers, native_loop_reschedule_quantum=quantum)
     ).to_dict()
     if marked and not before_fence:
-        # User, 2026-11-23: the generic rewrite after the tcgen05.cp read (async proxy) needs no proxy fence.
+        # The generic rewrite after the tcgen05.cp read (async proxy) needs no proxy fence.
         assert r["verdict"] == "clean" and not any("proxy" in w for w in r["warnings"]), r
         return
     assert r["verdict"] == ("clean" if before_fence else "error"), r

@@ -2,7 +2,7 @@ import MkSpec.Spec.RaceFree
 import MkSpec.Spec.GenOrder
 
 /-!
-Every timing of one program (owner, 2026-11-26: the checker sees one execution and answers for every timing of the
+Every timing of one program (the checker sees one execution and answers for every timing of the
 same instructions and addresses; an instruction whose execution or operands depend on what a strong operation
 returned is a warning, `ValueWarning`).
 

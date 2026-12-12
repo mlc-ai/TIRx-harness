@@ -79,7 +79,7 @@ inductive XSyncEdge (es : Execution) (l : Loc) : Event → Event → Prop where
       XSyncEdge es l a b
 
 /-- `PHB` through a cluster's own edges and, between clusters, only a Counter handoff's own edges for the bytes it
-passes and for its word (owner, 2026-11-26, #19). Between clusters `PHB` has no other edge: barriers, completions and
+passes and for its word. Between clusters `PHB` has no other edge: barriers, completions and
 program order stay inside one cluster. -/
 inductive XHB (es : Execution) (l : Loc) : Event → Event → Prop where
   | po {a b : Event} :
@@ -150,7 +150,7 @@ theorem Op.isAccess_of_releases {o : Op} (h : o.releases = true) : o.isAccess = 
 
 /-- Orders between synchronization events that hold in any timing: a thread's later operation after an earlier one
 that returns only once something happened; a thread's operations on one object or word, in program order; a thread's
-operation on an object or word before its later release (owner, 2026-12-02, #79 b: the release orders it for
+operation on an object or word before its later release (the release orders it for
 everything the release synchronizes with); an asynchronous operation's events after its issue and in their order
 (its arrives on different objects excepted: a multicast completion lands on the barrier copies in any order); a
 completion before its observation. -/
@@ -191,8 +191,7 @@ theorem SBw.cross {es : Execution} {c : Prop} {ex : Event → Event → Prop} {a
   | extra h => exact .extra h
   | trans _ _ ih1 ih2 => exact .trans ih1 ih2
 
-/-- Synchronization order: generations are a cluster's business, so a Counter edge between clusters is left out
-(owner, 2026-11-26, #19). -/
+/-- Synchronization order: generations are a cluster's business, so a Counter edge between clusters is left out. -/
 abbrev SB (es : Execution) : Event → Event → Prop := SBw es False fun _ _ => False
 
 /-- Lanes of one warp that stay together: a lane's later step comes after the return of a blocking operation another

@@ -17,7 +17,7 @@ from tests.analysis_tools.megaverify.support import (
 from tirx_harness import megaverify as mk
 
 FENCE = r"tcgen05\.fence|M-tcgen"
-# W-tcgen (user, 2026-11-21): a missing tcgen05 fence or wait with the synchronization in place is a warning.
+# W-tcgen: a missing tcgen05 fence or wait with the synchronization in place is a warning.
 UNFENCED = r"accepted: W-tcgen"
 
 
@@ -174,7 +174,7 @@ def test_a_storing_lane_without_its_fence_is_a_warning():
 
 
 def test_a_storing_lane_without_its_wait_st_is_an_error():
-    # A missing tcgen05.wait::st stays an error (user, 2026-11-22).
+    # A missing tcgen05.wait::st stays an error.
     error(check(_store_then_load(wait=False)), UNORDERED_LOAD)
 
 
@@ -307,7 +307,7 @@ def test_a_tmem_return_to_the_peer_is_clean_at_cluster_scope():
 
 
 def test_a_tmem_return_to_the_peer_at_cta_scope_is_a_warning():
-    # W-scope (user, 2026-11-21): a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
+    # W-scope: a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
     warning(check(_peer_return(scope="cta"), workers=2, num_sm=2), r"accepted: W-scope")
 
 

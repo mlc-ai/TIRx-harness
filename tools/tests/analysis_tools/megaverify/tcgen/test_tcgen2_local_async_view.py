@@ -15,7 +15,7 @@ CASES = [
     (group2_shared_mma, "cluster", None),
     (group2_shared_mma, "missing_proxy", "cross-proxy handoff without a proxy fence"),
     (group2_shared_mma, "consumer_only_proxy", "cross-proxy handoff without a proxy fence"),
-    # W-scope (user, 2026-11-21): a cross-CTA handoff at .cta scope is a warning.
+    # W-scope: a cross-CTA handoff at .cta scope is a warning.
     (group2_extended, "mapped_narrow", "warning:accepted: W-scope"),
     (group2_extended, "mapped_cluster", None),
     (

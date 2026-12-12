@@ -165,7 +165,7 @@ def test_a_joined_retake_does_not_owe_an_earlier_rounds_requirement(workers):
 
 
 def test_a_joined_retake_without_the_fence_needs_none():
-    # User, 2026-11-23: the generic write after the tcgen05.cp read (async proxy) needs no proxy fence.
+    # The generic write after the tcgen05.cp read (async proxy) needs no proxy fence.
     clean(check(_joined_case(fence=False)))
 
 

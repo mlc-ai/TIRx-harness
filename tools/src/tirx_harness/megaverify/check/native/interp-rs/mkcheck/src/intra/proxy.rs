@@ -4,7 +4,7 @@ use super::*;
 pub(crate) struct ProxyTag {
     pub(crate) generic: bool,
     pub(crate) generic_read: bool,
-    /// Async-proxy writes only: a generic write after an async-proxy read needs no fence (user, 2026-11-23).
+    /// Async-proxy writes only: a generic write after an async-proxy read needs no fence.
     pub(crate) asynchronous: bool,
     pub(crate) tm_written: bool,
     /// The writer is in `TmThreads::writer`, not here: a tag per writer would

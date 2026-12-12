@@ -84,7 +84,7 @@ def test_mbarrier_to_counter_relay_preserves_original_scope(
 
 
 def _checked_result(report, narrow, values=None):
-    # W-scope (user, 2026-11-21): a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
+    # W-scope: a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
     assert report["verdict"] == "clean", report
     assert any("accepted: W-scope" in w for w in report["warnings"]) == narrow, report
     assert not report["errors"] and (not report["incomplete"]), report

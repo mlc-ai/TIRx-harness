@@ -552,7 +552,7 @@ impl Instance {
             return None;
         }
         let info = self.pipelines.info(record.stamp.p, record.stamp.e)?;
-        // W-tcgen (user, 2026-11-21/23): a giver observed the completion (each issuing lane's wait::ld/st, or a
+        // W-tcgen: a giver observed the completion (each issuing lane's wait::ld/st, or a
         // commit's barrier) but no fence::before_thread_sync orders it; a mark it carried in stays with it. Work
         // no giver observed complete (a missing wait) stays an obligation whose violation is an error.
         let unfenced = self.tcgen_unfenced.contains(&(record.stamp.p, record.stamp.e))

@@ -68,5 +68,5 @@ def test_generic_write_between_disjoint_operands_has_no_proxy_dependency():
 
 @pytest.mark.parametrize("word", [0, 2048])
 def test_generic_write_to_either_actual_operand_needs_no_fence(word):
-    # User, 2026-11-23: a generic write after an async-proxy read needs no proxy fence; nothing is reported.
+    # A generic write after an async-proxy read needs no proxy fence; nothing is reported.
     clean(check(*_case(word)))

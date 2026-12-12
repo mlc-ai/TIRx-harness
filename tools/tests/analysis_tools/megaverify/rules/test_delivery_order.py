@@ -467,7 +467,7 @@ def test_root_take_after_other_lanes_accesses_in_every_order(order):
 
 def test_two_warps_returning_the_instance_share_in_every_order(order):
     """Two warps of one instance each take and return its one Launcher share, neither after the other: an error
-    whichever is delivered first (user, 2026-11-24)."""
+    whichever is delivered first."""
     from tests.analysis_tools.megaverify.permissions.test_interleaved_read_shares import (
         INPUTS,
         SAME_SHARE,

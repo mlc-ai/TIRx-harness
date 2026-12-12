@@ -35,7 +35,7 @@ def ConflictAt (es : Execution) (a b : Event) (l : Loc) : Prop :=
 def Conflict (es : Execution) (a b : Event) : Prop := ∃ l, ConflictAt es a b l
 
 /-- The access kinds a proxy fence may have to cover. An async read needs none: before a generic write it is
-exempt (owner, 2026-11-23), and with any other access it is in one proxy or does not conflict. -/
+exempt, and with any other access it is in one proxy or does not conflict. -/
 inductive Kind where
   | genericRead
   | genericWrite

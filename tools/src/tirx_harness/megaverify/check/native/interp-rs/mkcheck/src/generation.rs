@@ -415,7 +415,7 @@ impl GenerationOrder {
         classes: &[u64],
     ) -> Result<bool, String> {
         let _cost = super::prof::scope(super::prof::Term::Generation);
-        // The wait observed every release of the generation and every completion. W-scope (user, 2026-11-21): it
+        // The wait observed every release of the generation and every completion. W-scope: it
         // synchronizes with each of them, a `.cta`-scope arrival of another CTA of the cluster included; `narrow`
         // tells whether one outside `classes` (the scope's own) was used.
         let slot = self.slot(warp)?;

@@ -49,6 +49,6 @@ def case(fence, relaxed):
 @pytest.mark.parametrize("fence", [True, False])
 def test_relaxed_cluster_barrier_orders_fenced_tmem_work(fence, relaxed):
     report = check(*case(fence, relaxed)).to_dict()
-    # W-tcgen (user, 2026-11-21): without the fence the cluster barrier still orders the work, with a warning.
+    # W-tcgen: without the fence the cluster barrier still orders the work, with a warning.
     assert report["verdict"] == "clean", report
     assert any("accepted: W-tcgen" in w for w in report["warnings"]) != fence, report["warnings"]

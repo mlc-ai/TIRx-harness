@@ -1,4 +1,4 @@
-"""Run only through KCoral: source-equivalent split-barrier hardware litmus."""
+"""Hardware litmus on an SM100 GPU (run directly, not collected by pytest): source-equivalent split barrier."""
 
 import hashlib
 import json

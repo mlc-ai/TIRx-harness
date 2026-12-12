@@ -1,8 +1,8 @@
-"""W-tcgen (user, 2026-11-21/23): a Tensor Memory handoff through a real thread synchronization that lacks
+"""W-tcgen: a Tensor Memory handoff through a real thread synchronization that lacks
 ``tcgen05.fence::before_thread_sync`` / ``fence::after_thread_sync`` is a warning, not an error. A missing
 ``tcgen05.wait::st`` is an error; a missing ``tcgen05.wait::ld`` is an error when the TMEM side follows, another thread
 is reached through synchronization, or the TMEM is deallocated, and nothing when the same thread only uses the
-registers or follows with a pipelined ld -> st (user, 2026-11-23). Without the synchronization it stays an error; so
+registers or follows with a pipelined ld -> st. Without the synchronization it stays an error; so
 does a warp whose other lanes reach the elected lane without ``bar.warp.sync``.
 """
 
@@ -223,7 +223,7 @@ def test_missing_wait_st_is_an_error():
 
 
 def test_missing_wait_ld_is_an_error():
-    # User, 2026-11-23: the load's TMEM reaches another thread through the synchronization.
+    # The load's TMEM reaches another thread through the synchronization.
     error(check(_round_trip(wait_ld=False)), r"tcgen05\.ld")
 
 
@@ -237,7 +237,7 @@ def test_other_lanes_reaching_the_arriving_lane_without_bar_warp_sync_stay_an_er
 
 @pytest.mark.parametrize("elect", [True, "raw"])
 def test_an_elected_lane_releasing_for_its_warp_without_bar_warp_sync_is_an_error(elect):
-    # User, 2026-11-23: the other lanes' work does not reach the elected lane's release without bar.warp.sync.
+    # The other lanes' work does not reach the elected lane's release without bar.warp.sync.
     error(check(_round_trip(warp_sync=False, elect=elect)), r".")
 
 

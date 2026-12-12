@@ -1,84 +1,93 @@
 import MkSpec.Proof.OneHop
 
 /-!
-PR77 的运行时账本，写到"它凭什么信息做决定"这一层（`inter.rs`、`intra/`）。和规则比出来的不同见 `ledger.md`。
+The checker's run-time share ledger, at the level of the information it decides on (`inter.rs`, `intra/`). Where it
+differs from the rules: `README.md`, "What the ledger does not check".
 
-PR77 在引擎里跑一次 kernel，边跑边记：
+The checker runs a kernel once in the engine and records as it goes:
 
-- 每个字节有几份权限，每份在谁手里，或者交到了哪个 handoff，或者被哪些线程还给了 launch（`Cell`）；
-- 每个实例自己的访问，用来查"先 take 后访问"（C1）、"访问完了才 give"（C3）。
+- for every byte, how many shares of permission it has, and for each share who holds it, which handoff it was given
+  to, or which threads returned it to the launch (`Cell`);
+- every instance's own accesses, to check "take before access" (C1) and "give after the accesses complete" (C3).
 
-这里一个字节的账是一台小机器：来一个 take 或 give 走一步（`Cell.step`），走不动就是拒绝。它和 spec 的账本（`Ledger`）的区别：
-spec 的每一份有固定的编号，一开始就定死分几份；PR77 的份数边跑边变（第二个 reader 来拿同一个 handoff，就多发一份）。
+Here a byte's account is a small machine: each take or give is one step (`Cell.step`), and a step that cannot be made
+is a rejection. It differs from the spec's ledger (`Ledger`): in the spec every share has a fixed identity and the
+number of shares is fixed at the start; in the checker the number of shares changes as it runs (a second reader
+taking from the same handoff gets one more share).
 
-主定理 `Accepts.oneHop`：PR77 接受（`Accepts`），它没查、或者查得松的几条（`Unchecked`）也成立，规则就都成立。
+Main theorem `Accepts.oneHop`: if the checker accepts (`Accepts`) and the conditions it does not check, or checks more
+loosely (`Unchecked`), hold, then every rule holds.
 
-没有写进来的：ADD、APPEND 这两种权限，和实例对数据（不是已声明的同步字）做的原子操作（`Accepts.words`）；一个 take 把同一个字节写两遍。一个实例先后从两处拿同一个字节的 R，PR77 记它有两份、要交两次，这里写成
-两次持有。
+Not modeled: the ADD and APPEND permissions, and atomics an instance applies to data (not to declared synchronization
+words, `Accepts.words`); a take that names the same byte twice. When an instance takes R of the same byte from two
+places one after the other, the checker records two shares to be given twice; here they are two holds.
 -/
 
 namespace MkSpec.Shares
 
-/-- take 从哪里拿，give 交到哪里：link 的一个 handoff，或者 launch（带上执行的线程）。 -/
+/-- Where a take takes from and a give gives to: a handoff of a link, or the launch (with the executing threads). -/
 inductive Port where
   | link (h : Handoff)
   | launch (ts : List Thread)
   deriving DecidableEq, Repr
 
-/-- 交到 `c` 的一份，从 `d` 拿的 take 拿得到吗，哪些线程拿到：同一个 handoff；launch 的话，是取的线程里自己还过的那些。 -/
+/-- Whether a take from `d` reaches a share given to `c`, and which threads get it: the same handoff; for the launch,
+the taking threads that returned it themselves. -/
 def Port.meet : Port → Port → Option Port
   | .link h, .link h' => if h = h' then some (.link h') else none
   | .launch us, .launch ts => if (ts.filter us.contains).isEmpty then none else some (.launch (ts.filter us.contains))
   | _, _ => none
 
-/-- 一份权限走过的一站：从谁（`none`：开局就有）、从哪里、到谁手里。 -/
+/-- One hop of a share: from whom (`none`: held from the start), through where, to whom. -/
 structure Hop where
   giver : Option Hold
   via : Port
   hold : Hold
   deriving DecidableEq, Repr
 
-/-- 一份权限。 -/
+/-- A share of permission. -/
 structure Share where
-  /-- 最后拿过它的持有；`none`：还没人拿过（task 之外的 init give 交出来的）。 -/
+  /-- The last hold that took it; `none`: nobody has taken it yet (given by an init give outside the tasks). -/
   last : Option Hold
-  /-- 在哪里；`none`：还在 `last` 手里。 -/
+  /-- Where it is; `none`: still held by `last`. -/
   place : Option Port
-  /-- 它走过的路，从近到远（几份合成一份，就有几条）。只给证明用，账本做决定时不看。 -/
+  /-- The paths it took, latest hop first (one per share merged into it). For the proof only: the ledger does not
+  read them to decide. -/
   paths : List (List Hop)
   deriving DecidableEq, Repr
 
-/-- 一个字节的账。 -/
+/-- The account of one byte. -/
 structure Cell where
-  /-- 现在发出去的是 R 还是 W。 -/
+  /-- Whether the shares out now are R or W. -/
   mode : Perm
-  /-- launch 还能再发 R：从没写过，也没被 init give 交出过。 -/
+  /-- The launch can still issue R: never written, never given by an init give. -/
   root : Bool
-  /-- 所有的份。 -/
+  /-- All the shares. -/
   live : List Share
-  /-- 变成现在这个 `mode` 以来已经被拿走的 R（voucher）：后来的 reader 凭它再拿一份。 -/
+  /-- The R shares taken since the account entered its current `mode` (vouchers): a later reader takes another share
+  on one. -/
   vouchers : List Share
-  /-- 已经有人从中拿过的 link handoff。 -/
+  /-- The link handoffs someone has taken from. -/
   taken : List Handoff
-  /-- 拿过这个字节的持有。 -/
+  /-- The holds that took this byte. -/
   seen : List Hold
   deriving DecidableEq, Repr
 
-/-- 账上的一步。一次 take 是一个实例的一组线程一起拿；一次 give 同样。 -/
+/-- One step of the account. A take is a group of one instance's threads taking together; so is a give. -/
 inductive Move where
   | take (w : Hold) (p : Perm) (d : Port)
   | give (w : Hold) (d : Port)
   deriving DecidableEq, Repr
 
-/-- 从 `d` 拿的 take 里，哪些线程拿得到这一份。 -/
+/-- Which threads of a take from `d` reach this share. -/
 def Share.reach (d : Port) (x : Share) : Option Port := x.place.bind (·.meet d)
 
-/-- 从 `d` 拿的 take，整组线程都拿得到这一份。 -/
+/-- Every thread of a take from `d` reaches this share. -/
 def Share.isFor (d : Port) (x : Share) : Bool := x.reach d == some d
 
 def Share.heldBy (w : Hold) (x : Share) : Bool := x.last == some w && x.place.isNone
 
-/-- launch 自己发的一份。 -/
+/-- A share the launch issues itself. -/
 def launchShare : Share := ⟨none, none, [[]]⟩
 
 def Port.isLaunch : Port → Bool
@@ -89,15 +98,16 @@ def Port.note : Port → List Handoff → List Handoff
   | .link h, hs => h :: hs
   | .launch _, hs => hs
 
-/-- `w` 拿到 `x` 以后，它走过的路：多一站；本来就在 `w` 手里的不变。 -/
+/-- The paths of `x` once `w` takes it: one more hop; unchanged if `w` already held it. -/
 def Share.on (w : Hold) (d : Port) (x : Share) : List (List Hop) :=
   if x.heldBy w then x.paths else x.paths.map (⟨x.last, (x.reach d).getD d, w⟩ :: ·)
 
-/-- 把 `xs` 里的份都拿过来，合成一份。 -/
+/-- Take every share of `xs` and merge them into one. -/
 def gather (w : Hold) (d : Port) (xs : List Share) : Share := ⟨some w, none, xs.flatMap (·.on w d)⟩
 
-/-- 这一个 take 可以不靠别人交吗：从 launch，R 随便发，W 只有没人碰过的字节；从 link，别人已经从 launch 拿过、从没写过的字节，没有人从
-这个 handoff 交过，PR77 也让它拿 R（规则 7 不让）。 -/
+/-- Whether this take needs no give: from the launch, R always and W only on bytes nobody touched; from a link, R of
+bytes someone took from the launch and nobody ever wrote, with no give on this handoff, which the checker admits too
+(rule 7 does not). -/
 def Cell.free (c : Cell) (p : Perm) (d : Port) : Bool :=
   match d with
   | .launch _ => p == .read || c.seen.isEmpty
@@ -106,14 +116,16 @@ def Cell.free (c : Cell) (p : Perm) (d : Port) : Bool :=
 def Cell.fresh (c : Cell) (p : Perm) (d : Port) : List Share :=
   if c.root = true ∧ c.free p d = true then [launchShare] else []
 
-/-- 手里已经有一份 R，再从 link 拿 W。 -/
+/-- Already holding an R share, taking W from a link. -/
 def Cell.upgrade (c : Cell) (w : Hold) (p : Perm) (d : Port) : Bool :=
   p == .write && c.mode == .read && !d.isLaunch && c.live.any (·.heldBy w) && c.live.any (·.isFor d)
 
-/-- 拿（`launcher_take`、`occurrence_take`）。
+/-- Take (`launcher_take`, `occurrence_take`).
 
-- 大家都是 R：有一份整组线程都拿得到的，或者这样的一张 voucher，或者 launch 还能发，就多发一份；拿得到的份都收过来合成一份。
-- 否则（有人要 W，或者 R、W 换了）：每一份都得整组线程拿得到。从 link 拿 W 的，自己手里的 R 也算（`upgrade`）。 -/
+- All R: if every thread of the take reaches some share, or such a voucher, or the launch can still issue, one more
+  share is issued; every share reached is collected and merged into one.
+- Otherwise (a W is wanted, or R and W switch): every thread of the take must reach every share. A W take from a link
+  also counts the R the instance holds (`upgrade`). -/
 def Cell.take (c : Cell) (w : Hold) (p : Perm) (d : Port) : Option Cell :=
   if c.mode = .read ∧ p = .read then
     let xs := c.fresh p d ++ c.live.filter (fun x => (x.reach d).isSome) ++ c.vouchers.filter (·.isFor d)
@@ -133,7 +145,7 @@ def Port.closed : Port → List Handoff → Bool
   | .link h, hs => hs.contains h
   | .launch _, _ => false
 
-/-- 交：手里有，而且那个 handoff 还没人拿过。 -/
+/-- Give: held, and nobody has taken from that handoff yet. -/
 def Cell.give (c : Cell) (w : Hold) (d : Port) : Option Cell :=
   if c.live.any (·.heldBy w) && !d.closed c.taken then
     some { c with live := c.live.map fun x => if x.heldBy w then { x with place := some d } else x }
@@ -147,26 +159,26 @@ def replay (c : Cell) : List Move → Option Cell
   | [] => some c
   | m :: ms => (c.step m).bind (replay · ms)
 
-/-- 开局：没有 init give 的字节，launch 可以发；有的，每个 init give 一份。 -/
+/-- The start: a byte without an init give can be issued by the launch; one with init gives has one share each. -/
 def start (es : Execution) (l : Loc) : Cell :=
   let xs := es.initGives.filterMap fun (h, owns) =>
     if owns.any (·.2 == l) then some (⟨none, some (.link h), [[]]⟩ : Share) else none
   { mode := if es.initGives.any (fun (_, owns) => owns.any (· == (.write, l))) then .write else .read
     root := xs.isEmpty, live := xs, vouchers := [], taken := [], seen := [] }
 
-/-! ### 账本走的每一步都留得住的事实 -/
+/-! ### Facts every step of the ledger preserves -/
 
-/-- 路上的每一站都是从前一站手里接过来的。 -/
+/-- Every hop of a path is taken from the hold of the hop before it. -/
 def Linked : List Hop → Prop
   | [] => True
   | hop :: pa => hop.giver = pa.head?.map (·.hold) ∧ Linked pa
 
-/-- 走完 `ms` 以后，从 `d` 拿的 take 经 `via` 拿得到：开局就有的，或者 `u` 交出来的。 -/
+/-- After `ms`, a take from `d` reaches through `via`: held from the start, or given by `u`. -/
 def Supplied (ms : List Move) (d via : Port) : Option Hold → Prop
   | none => via = d
   | some u => ∃ d', .give u d' ∈ ms ∧ d'.meet d = some via
 
-/-- 账上确实有这一站：有这次 take，而且它之前给的人交到了它拿得到的地方。 -/
+/-- The ledger has this hop: the take happened, and the hold before it gave to where the take reaches. -/
 def Fed (ms : List Move) (hop : Hop) : Prop :=
   ∃ pre p d post, ms = pre ++ .take hop.hold p d :: post ∧ Supplied pre d hop.via hop.giver
 
@@ -175,7 +187,7 @@ theorem Fed.mono {ms : List Move} {hop : Hop} (h : Fed ms hop) (ms' : List Move)
   obtain ⟨pre, p, d, post, rfl, h⟩ := h
   exact ⟨pre, p, d, post ++ ms', by simp, h⟩
 
-/-- 一条路是对的。 -/
+/-- A path is valid. -/
 structure GoodPath (ms : List Move) (c : Cell) (pa : List Hop) : Prop where
   linked : Linked pa
   holds : (pa.map (·.hold)).Nodup
@@ -190,19 +202,19 @@ structure GoodShare (es : Execution) (l : Loc) (ms : List Move) (c : Cell) (x : 
   given : ∀ d w, x.place = some d → x.last = some w → .give w d ∈ ms
   init : ∀ d, x.place = some d → x.last = none → ∃ h, d = .link h ∧ es.InitGive h l
   open_ : ∀ h, x.place = some (.link h) → ∀ pa ∈ x.paths, ∀ hop ∈ pa, hop.via ≠ .link h
-  /-- 路过的人都交出去了。 -/
+  /-- Every hold a path passes gave the share on. -/
   passed : ∀ pa ∈ x.paths, ∀ hop ∈ pa, x.heldBy hop.hold = true ∨ ∃ d, .give hop.hold d ∈ ms
 
 structure Inv (es : Execution) (l : Loc) (ms : List Move) (c : Cell) : Prop where
   share : ∀ x, x ∈ c.live ∨ x ∈ c.vouchers → GoodShare es l ms c x
   seen : ∀ w p d, .take w p d ∈ ms → w ∈ c.seen
-  /-- 每次持有至少在一条还在走的路上。 -/
+  /-- Every hold lies on at least one live path. -/
   shown : ∀ w p d, .take w p d ∈ ms → ∃ x ∈ c.live, ∃ pa ∈ x.paths, ∃ hop ∈ pa, hop.hold = w ∧ hop.via = d
-  /-- W 拿齐了：以后的每条路都经过它。 -/
+  /-- A W take collected everything: every later path passes it. -/
   whole : ∀ w d, .take w .write d ∈ ms → c.root = false ∧
     ∀ x, x ∈ c.live ∨ x ∈ c.vouchers → ∀ pa ∈ x.paths, ∃ hop ∈ pa, hop.hold = w
   gone : ∀ w d, .give w d ∈ ms → w ∈ c.seen ∧ ∀ x ∈ c.live, x.heldBy w = false
-  /-- 一次持有只有一个 give。 -/
+  /-- A hold has one give. -/
   giveOnce : ∀ w d d', .give w d ∈ ms → .give w d' ∈ ms → d = d'
 
 theorem GoodPath.mono {ms : List Move} {c c' : Cell} {pa : List Hop} (h : GoodPath ms c pa)
@@ -284,14 +296,14 @@ theorem Share.on_mem {w : Hold} {d : Port} {x : Share} {pa : List Hop} (h : pa �
     obtain ⟨pa', hpa, rfl⟩ := List.mem_map.mp h
     exact .inr ⟨pa', hpa, rfl⟩
 
-/-- 原来的一条路，`w` 拿到以后还在（前面多一站，或者没变）。 -/
+/-- A path from before is still there once `w` takes (with one more hop, or unchanged). -/
 theorem Share.on_of_mem {w : Hold} {d : Port} {x : Share} {pa : List Hop} (h : pa ∈ x.paths) :
     ∃ pa' ∈ x.on w d, ∀ hop ∈ pa, hop ∈ pa' := by
   by_cases hh : x.heldBy w = true
   · exact ⟨pa, by rw [Share.on_held hh]; exact h, fun _ h => h⟩
   · exact ⟨_, by rw [Share.on_of_not hh]; exact List.mem_map_of_mem h, fun _ h => List.mem_cons_of_mem _ h⟩
 
-/-- take 合成的一份是好的：它的每一条路，都是拿来的一份的路，前面加上这一站。 -/
+/-- The share a take merges is valid: each of its paths is the path of a share taken, with this hop added. -/
 theorem gather_good {es : Execution} {l : Loc} {ms : List Move} {c c' : Cell} {w : Hold} {p : Perm} {d : Port}
     {xs : List Share} (hne : xs ≠ [])
     (hxs : ∀ y ∈ xs, y = launchShare ∨ (GoodShare es l ms c y ∧ (y.heldBy w = true ∨
@@ -300,7 +312,7 @@ theorem gather_good {es : Execution} {l : Loc} {ms : List Move} {c c' : Cell} {w
     GoodShare es l (ms ++ [.take w p d]) c' (gather w d xs) := by
   have hs' : ∀ v ∈ c.seen, v ∈ c'.seen := fun v hv => hs ▸ List.mem_cons_of_mem _ hv
   have ht' : ∀ k ∈ c.taken, k ∈ c'.taken := fun k hk => ht ▸ Port.mem_note hk
-  -- 每条路：要么本来就在手里，要么前面多了这一站
+  -- Each path: already held, or with this hop added
   have key : ∀ pa ∈ (gather w d xs).paths, some w = pa.head?.map (·.hold) ∧ GoodPath (ms ++ [.take w p d]) c' pa ∧
       ∀ hop ∈ pa, hop.hold = w ∨ ∃ e, .give hop.hold e ∈ ms := by
     intro pa hm
@@ -393,7 +405,7 @@ theorem Cell.mem_fresh {c : Cell} {p : Perm} {d : Port} {y : Share} (h : y ∈ c
     exact ⟨List.mem_singleton.mp h, hc.1⟩
   · exact absurd h (by simp)
 
-/-- 一次 take 做了什么。 -/
+/-- What one take does. -/
 theorem Cell.take_cases {c c' : Cell} {w : Hold} {p : Perm} {d : Port} (h : c.take w p d = some c') :
     c'.seen = w :: c.seen ∧ c'.taken = d.note c.taken ∧ (w ∈ c.seen → ∃ y ∈ c.live, y.heldBy w = true) ∧
     ∃ xs rest, c'.live = gather w d xs :: rest ∧ (∃ x ∈ xs, x = launchShare ∨ x.isFor d = true) ∧
@@ -468,7 +480,7 @@ theorem take_inv {es : Execution} {l : Loc} {ms : List Move} {c c' : Cell} {w : 
   obtain ⟨hs, ht, hown, xs, rest, hlive, ⟨x1, hx1, hx1'⟩, hxs, hrest, hall, hv, hroot, hseen, hwrite⟩ := Cell.take_cases h
   have hs' : ∀ v ∈ c.seen, v ∈ c'.seen := fun v hv => hs ▸ List.mem_cons_of_mem _ hv
   have ht' : ∀ k ∈ c.taken, k ∈ c'.taken := fun k hk => ht ▸ Port.mem_note hk
-  -- `w` 还没交过
+  -- `w` has not given yet
   have hgive : ∀ e, .give w e ∉ ms := by
     intro e he
     obtain ⟨hw, hg⟩ := I.gone w e he
@@ -515,7 +527,7 @@ theorem take_inv {es : Execution} {l : Loc} {ms : List Move} {c c' : Cell} {w : 
       · obtain ⟨pa', hpa', hsub⟩ := Share.on_of_mem (w := w) (d := d) hpa
         exact ⟨_, by simp [hlive], pa', hin hx hpa', hop, hsub hop hhop, hv⟩
       · exact ⟨x, by simp [hlive, hx], pa, hpa, hop, hhop, hv⟩
-    · -- 整组线程拿到的那一份
+    · -- the share every thread of the take reaches
       have hp1 : x1.paths ≠ [] ∧ ¬ x1.heldBy v = true ∧ (x1.reach e).getD e = e := by
         rcases hx1' with rfl | hf
         · exact ⟨by simp [launchShare], by simp [launchShare, Share.heldBy], rfl⟩
@@ -586,7 +598,7 @@ theorem give_inv {es : Execution} {l : Loc} {ms : List Move} {c c' : Cell} {w : 
   have hlast : ∀ x, (f x).last = x.last := fun x => by dsimp only [f]; split <;> rfl
   have hmem : ∀ x, x ∈ c.live.map f ∨ x ∈ c.vouchers → (∃ y ∈ c.live, f y = x) ∨ x ∈ c.vouchers := fun x hx =>
     hx.imp List.mem_map.mp id
-  -- 走的路一条没变
+  -- no path changes
   have hpath : ∀ x, x ∈ c.live.map f ∨ x ∈ c.vouchers → ∃ y, (y ∈ c.live ∨ y ∈ c.vouchers) ∧ x.paths = y.paths := by
     intro x hx
     rcases hmem x hx with ⟨y, hy, rfl⟩ | hx
@@ -713,9 +725,9 @@ theorem start_inv (es : Execution) (l : Loc) : Inv es l [] (start es l) := by
     · exact absurd hx (by simp)
   · exact absurd hx (by simp [start])
 
-/-! ### 一条路上没有两站的来处相同 -/
+/-! ### No two hops of a path come from the same place -/
 
-/-- 一站的来处，写成 spec 账本的 `Source`。 -/
+/-- Where a hop comes from, as a `Source` of the spec's ledger. -/
 def Hop.src (hop : Hop) : Source := match hop.giver, hop.via with
   | none, _ => .fresh
   | some _, .link h => .link h
@@ -746,7 +758,7 @@ theorem eq_of_nodup {α β : Type _} {f : α → β} : ∀ {pa : List α}, (pa.m
     · exact absurd (List.mem_map.mpr ⟨a, ha', e.trans (congrArg f hb')⟩) hn.1
     · exact eq_of_nodup hn.2 ha' hb' e
 
-/-- 交给我的人，在路上我的前面。 -/
+/-- The hold that gave to me is before me on the path. -/
 theorem Linked.giver_mem : ∀ {pa : List Hop}, Linked pa → ∀ {hop u}, hop ∈ pa → hop.giver = some u →
     u ∈ pa.tail.map (·.hold)
   | [], _, _, _, h, _ => absurd h (by simp)
@@ -789,18 +801,18 @@ theorem GoodPath.src_inj {ms : List Move} {c : Cell} {pa : List Hop}
     · exact absurd (hb' ▸ e.symm) (head ha')
     · exact ih ha' hb' hl.2 (by rw [List.map_cons, List.nodup_cons] at hn; exact hn.2) (List.pairwise_cons.mp hk).2
 
-/-! ### PR77 接受一次执行 -/
+/-! ### The checker accepts an execution -/
 
-/-- 线程 `τ` 的一个 take 或 give 写的是 handoff `h`，账上记的是 `d`。 -/
+/-- A take or give of thread `τ` names handoff `h`, and the ledger records `d`. -/
 def Port.Is (es : Execution) (d : Port) (h : Handoff) (τ : Thread) : Prop := match d with
   | .link k => h = k ∧ es.launchHandoff h = false
   | .launch ts => es.launchHandoff h = true ∧ τ ∈ ts
 
-/-- PR77 跑一次 kernel 记下的账。 -/
+/-- The ledger the checker records over one run of a kernel. -/
 structure Run where
-  /-- 一个事件属于它的实例第几次拿着这个字节。 -/
+  /-- Which of its instance's holds of the byte an event belongs to. -/
   turn : Event → Loc → Nat
-  /-- 每个字节的 take、give，按送到账本的先后。 -/
+  /-- Every byte's takes and gives, in the order delivered to the ledger. -/
   moves : Loc → List Move
 
 namespace Run
@@ -813,20 +825,22 @@ def Took (w : Hold) (p : Perm) (l : Loc) (t : Event) : Prop := TakeOf es w.1 p l
 
 def Gave (w : Hold) (h : Handoff) (l : Loc) (g : Event) : Prop := GiveOf es w.1 h l g ∧ r.turn g l = w.2
 
-/-- `t` 是 `w` 的一个 take，账上从 `via` 来的东西是它拿的。 -/
+/-- `t` is a take of `w`, and what the ledger has coming through `via` is what it took. -/
 def TookVia (w : Hold) (p : Perm) (l : Loc) (via : Port) (t : Event) : Prop :=
   r.Took es w p l t ∧ ∃ h owns, t.op = .take h owns ∧ via.Is es h t.thread
 
-/-- 交的时候 `x` 已经完了：交给 link 的，`x` 赶上某个线程的 give；还给 launch 的，`x` 赶上每个线程的 give（§3.5、§3.7）。 -/
+/-- `x` has completed at the give: for a give to a link, `x` reaches some thread's give; for a return to the launch,
+every thread's give (checker-design §3.5, §3.7). -/
 def Released (R : Order) (w : Hold) (l : Loc) (x : Event) : Prop := ∀ h g, r.Gave es w h l g →
   (es.launchHandoff h = true → R l x g) ∧ (es.launchHandoff h = false → ∃ g', r.Gave es w h l g' ∧ R l x g')
 
-/-- 跑完以后，字节 `l` 的每一份走过的路。 -/
+/-- After the run, the paths of every share of byte `l`. -/
 def paths (l : Loc) : List (List Hop) := match replay (start es l) (r.moves l) with
   | some c => c.live.flatMap (·.paths)
   | none => []
 
-/-- 交到这里的字节欠一个 proxy fence：交的人做过种类 `κ` 的访问，交出之前自己没有 fence；或者他拿来时就欠。 -/
+/-- A byte given here owes a proxy fence: the giver made an access of kind `κ` and did not fence before giving, or
+it already owed one when it took the byte. -/
 inductive Owes (R : Order) (l : Loc) : Source → Kind → Prop
   | own {w : Hold} {m : Mode} {a : Event} {κ : Kind} {h : Handoff} {g : Event} : r.Did es w m l a → es.kind a l = some κ →
       r.Gave es w h l g →
@@ -836,71 +850,82 @@ inductive Owes (R : Order) (l : Loc) : Source → Kind → Prop
 
 end Run
 
-/-- PR77 接受：账本走得到底，访问和交接的先后对。`R` 是它认的先后。 -/
+/-- The checker accepts: the ledger runs to the end, and accesses and handoffs are in order. `R` is the order it
+recognizes. -/
 structure Accepts (es : Execution) (R : Order) (r : Run) : Prop where
-  -- 【账本】
-  /-- 每个字节的账走到底，没有一步走不动。 -/
+  -- The ledger
+  /-- Every byte's account runs to the end: no step is refused. -/
   ledger : ∀ l, (replay (start es l) (r.moves l)).isSome = true
-  /-- 账记的就是执行里的 take 和 give。 -/
+  /-- The ledger records exactly the execution's takes and gives. -/
   took : ∀ w p l t, r.Took es w p l t → ∃ d, .take w p d ∈ r.moves l ∧ r.TookVia es w p l d t
   gave : ∀ w h l g, r.Gave es w h l g → ∃ d, .give w d ∈ r.moves l ∧ d.Is es h g.thread
   gaveSome : ∀ w d l, .give w d ∈ r.moves l → ∃ h g, r.Gave es w h l g
   gaveAll : ∀ w ts l τ, .give w (.launch ts) ∈ r.moves l → τ ∈ ts → ∃ h g, r.Gave es w h l g ∧ g.thread = τ
-  -- 【一个实例自己的访问】
-  /-- C1：先拿后用。 -/
+  -- An instance's own accesses
+  /-- C1: take before use. -/
   covered : ∀ w m l a, r.Did es w m l a → ∃ p t, p.allows m ∧ r.Took es w p l t ∧ BeforeR es R l t a
-  /-- C3：访问完了才交。 -/
+  /-- C3: give after the accesses complete. -/
   released : ∀ w m l a, r.Did es w m l a → r.Released es R w l a
-  /-- C3：从 link 的 take，有一个线程的完了才交。 -/
+  /-- C3: a take from a link completes for some thread before the give. -/
   releasedTake : ∀ w p l h t, r.TookVia es w p l (.link h) t → ∃ q t', r.TookVia es w q l (.link h) t' ∧ r.Released es R w l t'
-  -- 【一手交接的两头】
-  /-- link：一个 handoff 的每个 give 都 HB 它的每个 take（PR77 靠 barrier 的代、Counter 的字）。 -/
+  -- The two ends of a one-hop handoff
+  /-- Link: every give of a handoff happens before each of its takes (the checker relies on barrier generations and
+  Counter words). -/
   order : ∀ w v p h l g t, r.Gave es w h l g → r.TookVia es v p l (.link h) t → R l g t
-  /-- launch：同一个线程先还后取。 -/
+  /-- Launch: the same thread returns before it takes. -/
   relaunch : ∀ l pre v p ts post w d h g q t, r.moves l = pre ++ .take v p (.launch ts) :: post → .give w d ∈ pre →
     r.Gave es w h l g → es.launchHandoff h = true → r.TookVia es v q l (.launch ts) t → g.thread = t.thread → R l g t
-  -- 【别处查的】
-  /-- 实例内的 race（`shadow.rs`）、同步字（Counter 的 C-excl）。 -/
+  -- Checked elsewhere
+  /-- Races inside an instance (`shadow.rs`) and synchronization words (the Counter's C-excl). -/
   elsewhere : ∀ q ∈ [Rule.instRaceFree, .wordsApart, .wordsGpu], ∀ L, q.Holds es R L
-  /-- 这里只写了没有数据原子操作、没有 ADD 的执行。 -/
+  /-- Only executions without atomics on data and without ADD are modeled. -/
   words : StrongOnWords es
   noAdd : ∀ i p l t, TakeOf es i p l t → p ≠ .add
 
-/-- PR77 没查、或者查得比规则松的地方。`ledger.md` 里每一条都有一个小例子。 -/
+/-- What the checker does not check, or checks more loosely than the rule (`README.md` gives each field's status in
+the Rust). -/
 structure Unchecked (es : Execution) (R : Order) (r : Run) : Prop where
-  /-- 从 launch 拿的一份也一样：拿到它的线程，有一个的 take 完了才交（规则 11）。PR77 只看交的线程自己取过没有，所以异步操作完成时交出的查不到。 -/
+  /-- Likewise for a share taken from the launch: the take of one of the threads that got it completes before the give
+  (rule 11). The checker only asks whether the giving thread took the share itself, so a give at an asynchronous
+  operation's completion is not checked. -/
   released : ∀ w p l ts t, r.TookVia es w p l (.launch ts) t → ∃ q t', r.TookVia es w q l (.launch ts) t' ∧ r.Released es R w l t'
-  /-- 从 link 拿到的份有人交（规则 7）。从没写过的字节，PR77 只要有人从 launch 拿过，就让任何 link 拿 R。 -/
+  /-- A share taken from a link was given there (rule 7). For bytes never written, the checker lets any link take R once
+  someone has taken them from the launch. -/
   given : ∀ l, ∀ pa ∈ r.paths es l, ∀ hop ∈ pa, hop.giver = none → ∀ h, hop.via = .link h → es.InitGive h l
-  /-- 一个线程交出去的每一份，它都排在拿到那一份的线程之后（规则 3）。一组线程从 launch 取，只有其中几个还过，PR77 就当整组都拿到了那一份。 -/
+  /-- A thread that gives a share is ordered after the thread that took it (rule 3). When a group of threads takes from
+  the launch and only some of them returned the share, the checker treats the whole group as having taken it. -/
   after : ∀ w h l g, r.Gave es w h l g → (∃ p t, r.Took es w p l t) ∧
     ∀ pa ∈ r.paths es l, ∀ hop ∈ pa, hop.hold = w → ∃ p t, r.TookVia es w p l hop.via t ∧ BeforeR es R l t g
-  /-- 一个实例拿 W 的时候，算上的份要么就是这次拿的，要么是它在这之前拿的（规则 6）。PR77 不管先后。 -/
+  /-- When an instance takes W, each share it counts is taken by this take or before it (rule 6). The checker does not
+  check the order. -/
   own : ∀ w l t, r.Took es w .write l t → ∀ pa ∈ r.paths es l, ∀ hop ∈ pa, hop.hold = w →
     r.TookVia es w .write l hop.via t ∨ ∃ p t', r.TookVia es w p l hop.via t' ∧ R l t' t
-  /-- proxy fence 由拿到的实例自己做（规则 14）。PR77 接受交接路上任何位置的 fence。 -/
+  /-- The instance that receives a share makes the proxy fence it owes (rule 14). The checker accepts a fence anywhere
+  on the handoff path. -/
   fenced : ∀ m l b κ pa hop, r.Did es hop.hold m l b → es.needsFence κ b l → pa ∈ r.paths es l → hop ∈ pa →
     r.Owes es R l hop.src κ → ∃ q u, r.TookVia es hop.hold q l hop.via u ∧
       ∃ f ∈ es.events, f.inst = some hop.hold.1 ∧ FenceFor es f κ l ∧ R l u f ∧ BeforeR es R l f b
-  /-- task 之外和 take 只能都读；释放 TMEM 的话，每一份都交出来了，所有的 give 都 HB 释放（规则 19）。PR77 漏了一种：task
-  之外先读、后来别人从 link 取 W。释放 TMEM 它也不要求交出来。 -/
+  /-- Accesses outside every task and takes of the same bytes are all reads; freeing TMEM needs every share given back,
+  every give happening before the free (rule 19). The checker misses one case: a read outside the tasks, then a W take
+  from a link. It also does not require the shares to be given back before freeing TMEM. -/
   outside : ∀ a ∈ es.events, a.inst = none → ∀ l, (l ∈ a.op.reads ∨ l ∈ a.op.writes) → ∀ w p t, r.Took es w p l t →
     (l ∉ a.op.writes ∧ p = .read) ∨
       (es.region l = .tmem ∧ a.op.isAccess = true ∧ (∀ c, replay (start es l) (r.moves l) = some c → ∀ x ∈ c.live, x.place ≠ none) ∧
         ∀ v h g, r.Gave es v h l g → R l g a)
 
-/-! ### 从 PR77 的账记出 spec 的账本
+/-! ### The spec's ledger from the checker's
 
-spec 的一份就是 PR77 跑完以后的一条路：一个 R 被两个 reader 用 voucher 各拿一份，就是两条路。 -/
+A share of the spec is a path of the checker's ledger after the run: an R that two readers each take a share of on a
+voucher is two paths. -/
 
 namespace Run
 
 variable (r : Run) (es : Execution)
 
-/-- 第 `s` 条路经过持有 `w`。 -/
+/-- Path `s` passes hold `w`. -/
 def OnPath (w : Hold) (l : Loc) (s : Nat) : Prop := ∃ pa, (r.paths es l)[s]? = some pa ∧ ∃ hop ∈ pa, hop.hold = w
 
-/-- 事件 `e` 属于持有 `w`。 -/
+/-- Event `e` belongs to hold `w`. -/
 def By (e : Event) (l : Loc) (w : Hold) : Prop := e.inst = some w.1 ∧ r.turn e l = w.2
 
 def carries (e : Event) (l : Loc) (s : Nat) : Prop := ∃ w, r.By e l w ∧ ∃ pa, (r.paths es l)[s]? = some pa ∧
@@ -912,10 +937,11 @@ def src (e : Event) (l : Loc) (s : Nat) : Source := match (r.paths es l)[s]? wit
     | none => .fresh
   | none => .fresh
 
-/-- `w` 把第 `s` 份交到了 `d`。 -/
+/-- `w` gave share `s` to `d`. -/
 def passes (w : Hold) (l : Loc) (s : Nat) (d : Source) : Prop := ∃ h g, r.Gave es w h l g ∧ r.carries es g l s ∧ d = es.dest w h
 
-/-- 收尾：排在下家的每个 take 之前的事件（最后一手的，排在所有 give 都赶上的事件之前）。 -/
+/-- Completion: the events ordered before every take of the next hold (for the last hold, before the events every
+give reaches). -/
 def ledger (R : Order) : Ledger where
   shares l := (r.paths es l).length
   turn := r.turn
@@ -969,7 +995,7 @@ section
 
 variable {es : Execution} {R : Order} {r : Run}
 
-/-- 一条路是对的，并且它是活着的某一份的。 -/
+/-- A path is valid and belongs to a live share. -/
 theorem Accepts.path (A : Accepts es R r) {l : Loc} {pa : List Hop} (h : pa ∈ r.paths es l) :
     ∃ c x, replay (start es l) (r.moves l) = some c ∧ Inv es l (r.moves l) c ∧ x ∈ c.live ∧ pa ∈ x.paths ∧
       GoodPath (r.moves l) c pa := by
@@ -979,7 +1005,7 @@ theorem Accepts.path (A : Accepts es R r) {l : Loc} {pa : List Hop} (h : pa ∈ 
   obtain ⟨x, hx, hpa⟩ := h
   exact ⟨c, x, hc, I, hx, hpa, ((I.share x (.inl hx)).path pa hpa).2⟩
 
-/-- 每个 take 都拿到了一份。 -/
+/-- Every take got a share. -/
 theorem Accepts.onPath (A : Accepts es R r) {w : Hold} {p : Perm} {l : Loc} {t : Event} (ht : r.Took es w p l t) :
     ∃ s, r.OnPath es w l s ∧ r.carries es t l s := by
   obtain ⟨d, hm, hd⟩ := A.took w p l t ht
@@ -990,7 +1016,7 @@ theorem Accepts.onPath (A : Accepts es R r) {w : Hold} {p : Perm} {l : Loc} {t :
   obtain ⟨s, hs⟩ := List.mem_iff_getElem?.mp this
   exact ⟨s, ⟨pa, hs, hop, hhop, hw⟩, Run.TookVia.carries hs hhop hw (hv ▸ hd)⟩
 
-/-- 一个 take 拿到第 `s` 份：它就是第 `s` 条路上的一站。 -/
+/-- A take that got share `s` is a hop of path `s`. -/
 theorem Accepts.hop (A : Accepts es R r) {v : Hold} {p : Perm} {l : Loc} {t : Event} {s : Nat} (ht : r.Took es v p l t)
     (hs : r.carries es t l s) : ∃ pa hop, (r.paths es l)[s]? = some pa ∧ pa ∈ r.paths es l ∧ hop ∈ pa ∧ hop.hold = v ∧
       r.src es t l s = hop.src ∧ r.TookVia es v p l hop.via t := by
@@ -1010,7 +1036,7 @@ theorem Accepts.hop (A : Accepts es R r) {v : Hold} {p : Perm} {l : Loc} {t : Ev
     (by rw [hv]; exact ht.by))
   simp only [Run.src, hpa, hk, e]
 
-/-- 交给 `hop` 的上家，在同一条路上，交到了这里。 -/
+/-- The hold before `hop`, on the same path, gave here. -/
 theorem Accepts.giver (A : Accepts es R r) {l : Loc} {s : Nat} {pa : List Hop} {hop : Hop} {u : Hold}
     (hpa : (r.paths es l)[s]? = some pa) (hhop : hop ∈ pa) (hu : hop.giver = some u) :
     r.OnPath es u l s ∧ ∃ pre p d post d', r.moves l = pre ++ .take hop.hold p d :: post ∧ .give u d' ∈ pre ∧
@@ -1024,7 +1050,7 @@ theorem Accepts.giver (A : Accepts es R r) {l : Loc} {s : Nat} {pa : List Hop} {
     obtain ⟨d', hd, hf⟩ := hsup
     exact ⟨pre, p, d, post, d', hms, hd, by rw [hms]; simp [hd], hf⟩
 
-/-- 一次持有的 give 都交到同一个地方。 -/
+/-- All gives of a hold go to the same place. -/
 theorem Accepts.same (A : Accepts es R r) {w : Hold} {d : Port} {l : Loc} {h : Handoff} {g : Event}
     (hd : .give w d ∈ r.moves l) (hg : r.Gave es w h l g) : d.Is es h g.thread := by
   obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp (A.ledger l)
@@ -1043,7 +1069,7 @@ theorem Accepts.dest (A : Accepts es R r) {w : Hold} {l : Loc} {h h' : Handoff} 
     rfl
   | launch ts => simp [Execution.dest, his.1, his'.1]
 
-/-- launch 的一站：取的线程自己还过，还在取之前。 -/
+/-- A hop through the launch: the taking thread returned the share itself, before taking. -/
 theorem Accepts.back (A : Accepts es R r) {l : Loc} {s : Nat} {pa : List Hop} {hop : Hop} {u : Hold} {ts : List Thread}
     {q : Perm} {t : Event} (hpa : (r.paths es l)[s]? = some pa) (hhop : hop ∈ pa) (hu : hop.giver = some u)
     (hv : hop.via = .launch ts) (ht : r.TookVia es hop.hold q l hop.via t) :
@@ -1061,7 +1087,7 @@ theorem Accepts.back (A : Accepts es R r) {l : Loc} {s : Nat} {pa : List Hop} {h
     have hl' := (A.same hd' hg).1
     exact ⟨h, g, hg, hl', hgt, A.relaunch l pre hop.hold p ts' post u _ h g q t hms hd hg hl' ⟨ht, k, owns, hop', hl, hts'⟩ hgt⟩
 
-/-- 交的时候已经完了的事件，排在下家的 take 之前。 -/
+/-- An event completed at the give is ordered before the next hold's take. -/
 theorem Accepts.close (A : Accepts es R r) (htr : ∀ l a b c, R l a b → R l b c → R l a c) {w : Hold} {l : Loc} {s : Nat}
     {x : Event} {h : Handoff} {g : Event} (hx : r.Released es R w l x) (hg : r.Gave es w h l g) :
     (r.ledger es R).close w l s x := by
@@ -1088,7 +1114,7 @@ theorem Accepts.close (A : Accepts es R r) (htr : ∀ l a b c, R l a b → R l b
       obtain ⟨g2, hg2, hR⟩ := (hx h g hg).2 hl
       exact htr _ _ _ _ hR (ha w h g2 hg2)
 
-/-- 交的时候已经完了的事件，排在一个 give 之前。 -/
+/-- An event completed at the give is ordered before a give. -/
 theorem Run.Released.before {w : Hold} {l : Loc} {x : Event} {h : Handoff} {g : Event} (hx : r.Released es R w l x)
     (hg : r.Gave es w h l g) : ∃ g', r.Gave es w h l g' ∧ R l x g' := by
   cases hl : es.launchHandoff h with
@@ -1101,10 +1127,10 @@ theorem Accepts.takeReleased (A : Accepts es R r) (U : Unchecked es R r) {w : Ho
   | link h => exact A.releasedTake w p l h t ht
   | launch ts => exact U.released w p l ts t ht
 
-/-- 没有 ADD，一条路一份。 -/
+/-- Without ADD, one share per path. -/
 theorem Run.count {l : Loc} : (r.ledger es R).count l = (r.paths es l).length := Nat.mul_one _
 
-/-- **PR77 接受、它没查的几条（`Unchecked`）也成立，就满足 spec 的规则**。 -/
+/-- **If the checker accepts and the conditions it does not check (`Unchecked`) hold, the spec's rules hold.** -/
 theorem Accepts.oneHop (A : Accepts es R r) (U : Unchecked es R r) (htr : ∀ l a b c, R l a b → R l b c → R l a c) :
     OneHopWith es R (r.ledger es R) := by
   intro q
@@ -1206,7 +1232,7 @@ theorem Accepts.oneHop (A : Accepts es R r) (U : Unchecked es R r) (htr : ∀ l 
   | relay =>
     rintro v w p l u s d c hu hus hv ⟨h, g, hg, -, -⟩ hc
     obtain ⟨pa, hop, hpa, hmem, hhop, hw, hsrc, hvia⟩ := A.hop hu hus
-    -- 拿到这一份的线程里，完了才交的那个 take
+    -- the take, among the threads that got this share, that completes before the give
     obtain ⟨q, u', hu', hx⟩ := A.takeReleased U hvia
     have hus' := Run.TookVia.carries hpa hhop hw hu'
     obtain ⟨pa', hop', hpa', -, hhop', hw', hsrc', -⟩ := A.hop hu'.1 hus'

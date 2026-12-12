@@ -797,7 +797,7 @@ mod py {
         request.config.ascending_warps = true;
         request.config.completions = CompletionPolicy::Eager;
         request.config.passes = 8;
-        // Another schedule of the same launch, to test that the verdict does not depend on it (PR #15):
+        // Another schedule of the same launch, to test that the verdict does not depend on it:
         // MK_SCHED_QUANTUM the warp slice, MK_SCHED_SEED a seeded warp order and completion latency.
         if let Some(quantum) = std::env::var("MK_SCHED_QUANTUM").ok().and_then(|v| v.parse().ok()) {
             request.config.quantum = quantum;

@@ -8,11 +8,12 @@ The headline theorems:
 - `correct_of_oneHop`: a ledger that satisfies every one-hop rule (`Spec/OneHop.lean`), over a transitive order inside
   `PHB`, leaves no error in any timing whose lanes stay together, given the protocol and the Counter positions and
   barrier generations the program fixes; and none in any timing at all when the generation order lies inside `SB`.
-- `correct_of_shares`: the same from PR77's run-time share ledger (`Design/ShareLedger.lean`, `Shares.Accepts.oneHop`)
+- `correct_of_shares`: the same from the checker's run-time share ledger (`Design/ShareLedger.lean`, `Shares.Accepts.oneHop`)
   and the conditions that ledger does not check (`Shares.Unchecked`).
 - `correct_of_orderly`: the step both go through.
 
-The three theorems and everything under `MkSpec/` are copied unchanged from a larger development.
+The three theorems and everything under `MkSpec/` come from a larger development; only their comments were
+edited (translated, and internal references removed).
 -/
 
 namespace MkSpec
@@ -35,8 +36,10 @@ theorem correct_of_orderly {es : Execution} (wf : IsExecution es) (hcons : Consi
   have : a' = a := wf.unique a' ha' a ha hsi.1 hsi.2.1
   exact this ▸ hlt
 
-/-- 主定理，checker 要证的就是它的前提：有一本账对得上所有一手交接的规则（`R` 可以是 `PHB` 里任何可传递的序，少算一些 HB 只会多报），
-协议没错，Counter 的位置和 barrier 的代由程序定死；那么 lane 走在一起的任何时序都没有错，代的次序不靠 lane 走在一起时，任何时序都没有错。 -/
+/-- Main theorem; a checker establishes its premises: a ledger satisfies every one-hop rule (`R` can be any transitive
+order inside `PHB`; missing some HB only reports more), the protocols are correct, and the program fixes the Counter
+positions and barrier generations. Then there is no error in any timing whose lanes stay together, and, when the
+generation order does not rely on lanes staying together, none in any timing at all. -/
 theorem correct_of_oneHop {es : Execution} (wf : IsExecution es) (hcons : Consistent es) {R : Order}
     (htr : ∀ l a b c, R l a b → R l b c → R l a c) (hsub : ∀ l a b, R l a b → PHB es l a b) {L : Ledger}
     (D : OneHopWith es R L) (hp : ProtocolOK es) {R' : Order} (hsub' : ∀ l a b, R' l a b → PHB es l a b)
@@ -44,7 +47,8 @@ theorem correct_of_oneHop {es : Execution} (wf : IsExecution es) (hcons : Consis
     (hg : GenOrderWith es sb) : CorrectLockstep es ∧ ((∀ a b, sb a b → SB es a b) → CorrectAll es) :=
   correct_of_orderly wf hcons (let ⟨_, hT, _⟩ := hcons; D.orderly wf hT hp htr hsub) hp hsub' hc hsb hg
 
-/-- PR77 现在跑的账本（`Design/ShareLedger.lean`）：它接受，它没查的几条（`Unchecked`）也成立，协议那边没错，就没有错。 -/
+/-- The checker's ledger (`Design/ShareLedger.lean`): if it accepts, the conditions it does not check (`Unchecked`)
+hold and the protocols are correct, there is no error. -/
 theorem correct_of_shares {es : Execution} (wf : IsExecution es) (hcons : Consistent es) {R : Order}
     (htr : ∀ l a b c, R l a b → R l b c → R l a c) (hsub : ∀ l a b, R l a b → PHB es l a b) {r : Shares.Run}
     (A : Shares.Accepts es R r) (U : Shares.Unchecked es R r) (hp : ProtocolOK es) {R' : Order}

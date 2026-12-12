@@ -55,7 +55,7 @@ def test_strong_relay_cannot_repair_an_earlier_narrow_notification(first_scope):
         max_workers=1,
         num_sm=4,
     ).to_dict()
-    # W-scope (user, 2026-11-21): a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
+    # W-scope: a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
     assert report["verdict"] == "clean", report
     assert any("accepted: W-scope" in w for w in report["warnings"]) == (
         first_scope != "cluster"

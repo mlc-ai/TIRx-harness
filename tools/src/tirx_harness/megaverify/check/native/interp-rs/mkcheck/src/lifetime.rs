@@ -189,7 +189,7 @@ impl Lifetime {
                     .is_some_and(|work| work.iter().any(|(a, e)| a == actor && *e >= last))
             })
         };
-        // Unobserved work; W-tcgen (user, 2026-11-21/23): work whose observed completion reaches the warp with no
+        // Unobserved work; W-tcgen: work whose observed completion reaches the warp with no
         // fence is a warning. Work no lane observed complete (a missing wait) is missing.
         let mut missing = None;
         let mut unfenced = Vec::new();

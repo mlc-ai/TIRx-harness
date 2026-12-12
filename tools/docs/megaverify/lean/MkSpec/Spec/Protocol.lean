@@ -1,8 +1,7 @@
 import MkSpec.Spec.Execution
 
 /-!
-What the boundary protocols require of one execution beyond race freedom (impl-contracts §1, §2; checker-rules E2,
-E3): the mbarrier and Counter preconditions as the trace shows them, no deadlock, and no asynchronous work other than
+What the boundary protocols require of one execution beyond race freedom (impl-contracts §1, §2; checker-design §3): the mbarrier and Counter preconditions as the trace shows them, no deadlock, and no asynchronous work other than
 a bulk group still running when the kernel exits. Only synchronization events take part, so the protocol is judged on
 the execution without its data accesses (`protocolView`).
 -/

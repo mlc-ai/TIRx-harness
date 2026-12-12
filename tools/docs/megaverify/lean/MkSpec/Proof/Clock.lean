@@ -1,14 +1,16 @@
 import MkSpec.Proof.Schedule
 
 /-!
-HB 不成环：硬件跑得出来的执行（`Timed`）里，每个事件有一个时刻 `clock`，`BeforeP` 一律往后走。数据访问在 `Timed` 里没有时刻，
-所以一个事件的时刻取"它的线程到它为止最后一次等待返回（或者它的 agent 被发出）的时刻"，同一段里按程序序排。
+HB has no cycle: in an execution the hardware can produce (`Timed`), every event has a time `clock`, and `BeforeP`
+always goes forward. Data accesses have no time in `Timed`, so an event's time is that of the last wait its thread
+returned from up to it (or of the issue of its agent), and events within one such stretch go in program order.
 -/
 
 namespace MkSpec
 
 open Classical in
-/-- `e` 的线程到 `e` 为止（含）最后一次等待返回的时刻加一，agent 的还看发出它的时刻；都没有就是 0。 -/
+/-- One plus the time of the last wait `e`'s thread returned from up to `e` (inclusive); for an agent, also the time it
+was issued; 0 if neither. -/
 noncomputable def Execution.entered (es : Execution) (τ : Event → Nat) (e : Event) : Nat :=
   (es.events.map fun b => if (es.Blocking b ∧ b.thread = e.thread ∧ b.idx ≤ e.idx) ∨ b.op = .issue e.thread then τ b + 1
     else 0).foldr max 0
@@ -46,7 +48,7 @@ theorem entered_mono {a b : Event} (ht : a.thread = b.thread) (hi : a.idx ≤ b.
   · exact .inl ⟨hb, hct.trans ht, Nat.le_trans hci hi⟩
   · exact .inr (h.trans (by rw [ht]))
 
-/-- 一个不阻塞的同步事件 `a`，它的线程在它之前等到的、发出的，都比它早。 -/
+/-- For a non-blocking synchronization event `a`, what its thread waited for or issued before it is earlier. -/
 theorem entered_le_time (hT : Timed es τ) (wf : IsExecution es) {x a : Event} (ha : a ∈ es.events)
     (hn : ¬ es.Blocking a) (hna : a.op.isAccess = false) (ht : x.thread = a.thread) (hi : x.idx ≤ a.idx) :
     es.entered τ x ≤ τ a := by
@@ -92,7 +94,8 @@ theorem CounterEdge.time (hT : Timed es τ) (hC : CounterOK (protocolView es)) {
     (q := fun e' => decide (τ e' < τ a)) fun x _ hx => by simp at hx ⊢; omega
   omega
 
-/-- 一条进线程的同步边：起点的时刻严格早于终点，中间夹着起点线程的一次释放。 -/
+/-- A synchronization edge into a thread: its source's time is strictly earlier than its target's, with a release of
+the source's thread in between. -/
 theorem PSyncEdge.time (hT : Timed es τ) (wf : IsExecution es) (hC : CounterOK (protocolView es)) {l : Loc} {x y : Event}
     (h : PSyncEdge es l x y) : ∃ b ∈ es.events, es.Blocking b ∧ b.thread = y.thread ∧ b.idx ≤ y.idx ∧
       es.entered τ x < τ b := by
@@ -139,7 +142,7 @@ theorem issue_time (hT : Timed es τ) (wf : IsExecution es) {x i : Event} {t : T
   entered_le_time hT wf hi (not_blocking (by simp [hop]) (by simp [hop]) (by simp [hop]) (by simp [hop]))
     (by simp [hop, Op.isAccess]) ht hx
 
-/-- 每条 `PHB` 往后走：时刻更晚，或者时刻不变早而程序序靠后。 -/
+/-- Every `PHB` goes forward: to a later time, or to the same time later in program order. -/
 theorem PHB.later (hT : Timed es τ) (wf : IsExecution es) (hC : CounterOK (protocolView es)) {l : Loc} {x y : Event}
     (h : PHB es l x y) : es.entered τ x < es.entered τ y ∨ es.entered τ x ≤ es.entered τ y ∧ x.idx < y.idx := by
   have sync : ∀ {x y}, PSyncEdge es l x y → es.entered τ x < es.entered τ y := fun h => by
@@ -170,7 +173,8 @@ theorem BeforeP.later (hT : Timed es τ) (wf : IsExecution es) (hC : CounterOK (
     · exact .inl (by omega)
     · rcases hx.later hT wf hC with h | h <;> exact .inl (by omega)
 
-/-- 硬件跑得出来、协议没错的执行，有一个时刻函数，`BeforeP` 从一个事件出发一律往后走。 -/
+/-- An execution the hardware can produce, with its protocol correct, has a time function along which `BeforeP` always
+goes forward. -/
 theorem exists_clock (hT : Timed es τ) (wf : IsExecution es) (hp : ProtocolOK es) :
     ∃ clk : Event → Nat, ∀ l, ∀ x ∈ es.events, ∀ y, BeforeP es l x y → clk x < clk y := by
   have hC : CounterOK (protocolView es) := hp.counter
@@ -187,8 +191,10 @@ theorem exists_clock (hT : Timed es τ) (wf : IsExecution es) (hp : ProtocolOK e
 
 end
 
-/-- 规则 11（`relay`）用：别的线程的 `y` 排在 `u` 之前，`u` 所在的线程（不是异步操作）之后发出一个异步操作，那么 `y` 也排在这个异步操作的
-同步事件 `b`（比如它的 give）之前。于是上家的收尾和我的 take 不在同一个线程时，它也排在我的异步操作的 give 之前，规则自动满足。 -/
+/-- For rule 11 (`relay`): if `y` of another thread is ordered before `u`, and `u`'s thread (not an asynchronous
+operation) then issues an asynchronous operation, `y` is also ordered before that operation's synchronization event
+`b` (its give, for example). So when the previous hold's completion and my take are on different threads, it is also
+ordered before my asynchronous operation's give, and the rule holds. -/
 theorem XHB.to_issued {es : Execution} {clk : Event → Nat}
     (hclk : ∀ l, ∀ x ∈ es.events, ∀ y, BeforeP es l x y → clk x < clk y) {l : Loc} {y u b : Event} (h : XHB es l y u)
     (hu : ∀ i ∈ es.events, i.op ≠ .issue u.thread) (hne : y.thread ≠ u.thread) (hb : es.IssuedAfter u b) :

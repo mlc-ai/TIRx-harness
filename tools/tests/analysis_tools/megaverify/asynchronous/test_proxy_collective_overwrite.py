@@ -86,5 +86,5 @@ def test_peer_overwrite_requires_a_real_join():
 
 
 def test_peer_overwrite_after_the_copy_read_needs_no_fence():
-    # User, 2026-11-23: a generic write after an async-proxy read (tcgen05.cp) needs no proxy fence.
+    # A generic write after an async-proxy read (tcgen05.cp) needs no proxy fence.
     clean(check(case(False, True), workers=2))

@@ -85,7 +85,7 @@ def test_tmem_deallocation_without_observing_its_reader_is_rejected():
 
 
 def test_tmem_deallocation_without_the_readers_before_thread_sync_fence_is_a_warning():
-    # W-tcgen (user, 2026-11-21): a missing tcgen05 fence with the synchronization in place is a warning.
+    # W-tcgen: a missing tcgen05 fence with the synchronization in place is a warning.
     warning(check(_tmem_dealloc("no_before_fence")), r"accepted: W-tcgen")
 
 
@@ -159,7 +159,7 @@ def test_a_relaxed_cluster_handshake_between_tcgen_fences_orders_the_pairs_tmem(
 
 
 def test_a_relaxed_handshake_without_the_issuing_lanes_before_fence_is_a_warning():
-    # W-tcgen (user, 2026-11-21): the handshake orders the work; the missing fence is a warning.
+    # W-tcgen: the handshake orders the work; the missing fence is a warning.
     warning(
         check(_pair_dealloc("cluster", RELAXED, before_fence=False), workers=2, num_sm=2),
         r"accepted: W-tcgen",
@@ -179,7 +179,7 @@ def test_a_pair_deallocation_must_synchronize_with_the_peers_tmem_accesses():
 
 
 def test_a_pair_deallocation_after_a_cta_scope_handshake_is_a_warning():
-    # W-scope (user, 2026-11-21): a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
+    # W-scope: a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
     warning(check(_pair_dealloc("cta"), workers=2, num_sm=2), r"accepted: W-scope")
 
 

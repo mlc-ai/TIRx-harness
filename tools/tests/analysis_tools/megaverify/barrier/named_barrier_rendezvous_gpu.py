@@ -1,4 +1,5 @@
-"""Run through KCoral: joint barrier lowering is byte-identical to source."""
+"""Hardware litmus on an SM100 GPU (run directly, not collected by pytest): the joint barrier lowering is
+byte-identical to the source."""
 
 import hashlib
 import json

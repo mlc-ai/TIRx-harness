@@ -69,7 +69,8 @@ def OrderedP (es : Execution) (l : Loc) (a b : Event) : Prop :=
   BeforeP es l a b ∧ ∀ k, es.kind a l = some k → es.needsFence k b l →
     ∃ f ∈ es.events, FenceFor es f k l ∧ BeforeP es l a f ∧ BeforeP es l f b
 
-/-- 纪律给"任何时序都正确"的证明（`Schedule.lean`）的全部东西：跨线程的冲突都排好序，同步字只被 gpu scope 的原子操作碰。 -/
+/-- All the discipline gives the proof of correctness in every timing (`Schedule.lean`): conflicts across threads are
+ordered, and synchronization words are touched only by gpu-scope atomics. -/
 structure Orderly (es : Execution) : Prop where
   conflicts : ∀ a ∈ es.events, ∀ b ∈ es.events, a.thread ≠ b.thread → ∀ l, ConflictAt es a b l →
     OrderedP es l a b ∨ OrderedP es l b a

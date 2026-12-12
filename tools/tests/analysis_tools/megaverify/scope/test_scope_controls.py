@@ -65,7 +65,7 @@ def test_real_store_scope_survives_permission_conversion(fence, fork, scope):
             bytes.fromhex(value["data_hex"]), dtype=np.dtype(value["dtype"])
         ).tolist() == [9]
     else:
-        # W-scope (user, 2026-11-21): a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
+        # W-scope: a cross-CTA mbarrier handoff at .cta scope synchronizes, with a warning.
         assert report["verdict"] == "clean" and any(
             "accepted: W-scope" in x for x in report["warnings"]
         ), report

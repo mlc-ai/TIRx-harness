@@ -192,7 +192,7 @@ def test_completed_tma_overwrite_bridges_older_tcgen_read(tma_rows, write_index)
 
 
 def test_a_generic_write_of_unwritten_padding_after_the_tcgen_read_needs_no_fence():
-    # User, 2026-11-23: a generic write after an async-proxy read needs no proxy fence; nothing is reported.
+    # A generic write after an async-proxy read needs no proxy fence; nothing is reported.
     clean(check(*kernel_case(tma_rows=16, write_index=512)))
 
 

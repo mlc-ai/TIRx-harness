@@ -1,4 +1,4 @@
-"""W-tcgen inside one Task (user, 2026-11-22): the warning holds on every path that orders tcgen05 accesses, the
+"""W-tcgen inside one Task: the warning holds on every path that orders tcgen05 accesses, the
 accesses of one Task instance included. A missing ``tcgen05.wait::st`` stays an error."""
 
 import pytest
@@ -80,5 +80,5 @@ def test_in_task_missing_fence_is_a_warning(dropped):
 
 @pytest.mark.parametrize("dropped", ["wait_st", "wait_ld"])
 def test_in_task_missing_wait_is_an_error(dropped):
-    # User, 2026-11-23: a missing wait::st, and a missing wait::ld before the TMEM reaches another thread, are errors.
+    # A missing wait::st, and a missing wait::ld before the TMEM reaches another thread, are errors.
     error(check(_in_one_task(**{dropped: False})), r"unordered")

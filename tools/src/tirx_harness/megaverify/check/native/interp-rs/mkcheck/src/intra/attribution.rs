@@ -130,7 +130,7 @@ impl Instance {
             return;
         }
         // A root take is a take by its lanes too (C1); an access ordered after no take on the bytes is the root
-        // holds' (user, 2026-11-24: the launch's initial bytes are covered by the root take).
+        // holds' (the launch's initial bytes are covered by the root take).
         let holds = slots.iter().map(|&slot| self.holds.get(slot)).collect::<Vec<_>>();
         if !self.pending_handoffs.is_empty() {
             let pending = self

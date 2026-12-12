@@ -174,12 +174,12 @@ pub(super) enum Coverage {
 pub(super) const TENSORMAP_IN_FLIGHT: &str =
     "a TensorMap descriptor is given or modified before a TMA that reads it is observed complete (PTX ISA 9.7.9.26.1: undefined behavior; accepted)";
 
-/// W-scope (user, 2026-11-21): an mbarrier arrive and the wait observing it in different CTAs of a cluster, one of them
+/// W-scope: an mbarrier arrive and the wait observing it in different CTAs of a cluster, one of them
 /// at `.cta` scope: accepted as synchronization.
 pub(super) const SCOPE_CTA: &str =
     "an mbarrier arrive and wait in different CTAs of a cluster synchronize at .cta scope (accepted: W-scope)";
 
-/// W-tcgen (user, 2026-11-21/23): tcgen05 work whose completion reaches a thread through synchronization (a commit's
+/// W-tcgen: tcgen05 work whose completion reaches a thread through synchronization (a commit's
 /// barrier, `tcgen05.wait::ld/st`) without `tcgen05.fence::before_thread_sync` / `after_thread_sync`. A missing
 /// wait stays an error.
 pub(super) const TCGEN_UNFENCED: &str =
