@@ -469,7 +469,7 @@ An initial give at `(word, 0)` discharges the second half by declaring host init
 of that word. The first half is still checked, so a host that does not zero the word
 is caught. Other words on the same boundary retain their own reset obligations.
 
-**Controls.** `tests/rules/test_impl_contract_controls.py` of the MegaVerify_examples repository breaks one precondition per case on the examples and
+**Controls.** `tests/megaverify/tests/rules/test_impl_contract_controls.py` of TIRx-kernels breaks one precondition per case on the examples and
 asserts the error text: M-init (count, and visibility), M-first, M-count, C-count, C-excl, C-launch, C-reset,
 C-progress. M-scope is tested by `tools/tests/analysis_tools/megaverify/rules/test_domains.py`; M-async has no control on the examples; C-round is
 a trace row. M-gen is tested by `tools/tests/analysis_tools/megaverify/rules/test_barrier_generation_order.py`.

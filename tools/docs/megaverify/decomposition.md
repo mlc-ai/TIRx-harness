@@ -2,7 +2,8 @@
 
 This document fixes what a Tile is and where its boundaries lie. [checker-design.md](checker-design.md) describes what the
 checker proves about a decomposition; this document describes how to choose one. The order of work of a port is
-in `docs/development/porting.md` of the MegaVerify_examples repository; worked examples live under its `examples/`.
+in `tests/megaverify/docs/development/porting.md` of [TIRx-kernels](https://github.com/mlc-ai/TIRx-kernels/tree/main/tests/megaverify); worked examples live under
+`tests/megaverify/examples/`.
 
 ## 1. The two criteria
 

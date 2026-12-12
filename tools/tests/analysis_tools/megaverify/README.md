@@ -14,7 +14,7 @@ the rest of the suite asserts its messages in the default order.
 The checker's extension (`tools/src/tirx_harness/megaverify/check/native/interp-rs`) is built by cargo on first use
 and rebuilt only when its sources change; `MK_CHECK_NATIVE` names a prebuilt library instead.
 
-The tests that run the example kernels live with the examples in the MegaVerify_examples repository: each example
+The tests that run the example kernels live with the examples, under `tests/megaverify` of TIRx-kernels: each example
 against its original on the GPU, the link-contract controls of `tools/docs/megaverify/impl-contracts.md`, the
 interpreter on whole examples, and the acceptance tools.
 

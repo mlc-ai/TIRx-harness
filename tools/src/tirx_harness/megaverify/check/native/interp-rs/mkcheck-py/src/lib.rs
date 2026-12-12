@@ -416,8 +416,8 @@ fn execution_error(status: &RunStatus) -> Option<mkcheck::CheckFailure> {
     }
 }
 
-/// Times the interpreter alone: the `engine` term of the cost model (docs/development/porting.md
-/// §3.6 of the MegaVerify_examples repository).
+/// Times the interpreter alone: the `engine` term of the cost model (TIRx-kernels
+/// tests/megaverify/docs/development/porting.md §3.6).
 fn count_only() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("MKCHECK_COUNT_ONLY").is_some_and(|v| v == "1"))
