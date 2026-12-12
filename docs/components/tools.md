@@ -11,14 +11,15 @@ Inspect numerical behavior, synchronization, and memory races directly from TIRx
 ## Key idea
 
 TIRx Harness provides compiler analysis through the
-`tirx_harness` Python package. Three CPU tools share the same TIRx execution model:
+`tirx_harness` Python package. Four CPU tools share the same TIRx execution model:
 **NumSim** enables numerical iteration without GPU access, **Synccheck** checks
-synchronization before GPU execution, and **Racecheck** checks memory-access
-ordering. Each consumes a
+synchronization before GPU execution, **Racecheck** checks memory-access
+ordering, and **MegaVerify** checks a kernel decomposed into tasks for data
+races, deadlocks and wrong values. Each consumes a
 kernel and concrete inputs, so an agent can investigate a candidate before
 running it on a GPU. The package also exports generated-code inspection.
 
-NumSim, Synccheck, and Racecheck run on the CPU. See the
+NumSim, Synccheck, Racecheck, and MegaVerify run on the CPU. See the
 [installation guide](../installation.md#install-python-packages) to get started.
 The [Python API reference](../api/index.md) provides generated signatures,
 defaults, and return types for these tools.
@@ -282,9 +283,109 @@ the accesses selected by this invocation. Alternate inputs, ordinary-memory
 values, atomic return orders, and the different control-flow paths or addresses
 they might select are not enumerated.
 
+## MegaVerify
+
+**When to use it.** Run MegaVerify as a CPU precheck before submitting a
+candidate to the GPU. It checks a kernel decomposed in its source: each piece of
+work becomes a task, and each synchronization between tasks becomes a data
+transfer on a link, whose contract states how that form of synchronization
+completes the transfer. Repeat it after kernel changes. Its two strengths come
+from the decomposition:
+
+- **Supports diverse forms of synchronization.** However differently they are
+  written, the synchronizations between tasks all do the same thing: complete a
+  data transfer. Each form, such as an mbarrier, an asynchronous write to
+  another CTA or a counter in global memory, is therefore expressed by a
+  contract, and a new form is supported by adding one. And because the check is
+  built on data transfers, it makes no assumption about the synchronization
+  structure of the whole kernel.
+- **Scalable with the size of the check.** Once every data transfer is checked,
+  only the order of accesses inside each task remains to be analyzed, so the
+  check grows linearly with the number of tasks and data transfers rather than
+  superlinearly with the whole kernel.
+
+**Guarantee.** On the checked input, no execution order has a data race or a
+deadlock, and each task that declares a reference function gives the values that
+function computes, within its tolerance. This assumes that all CTAs of the
+launch run at the same time, and that atomics outside the links only accumulate
+results or hand out work.
+
+**Mechanism.** In the source, a task is a `with mk.task(...)` block, a link is
+`mk.link(contract, ...)`, and a data transfer on it is a `mk.give` where the
+producer signals and a `mk.take` where the consumer waits, each naming the data
+handed over. MegaVerify runs one launch on the CPU and checks each task and each
+link on its own: every access lies in data its task holds, a task has no
+internal race, every take is ended by the give it pairs with, and each use of a
+contract meets its conditions, such as the arrival count. Each give and take
+then lowers to the instructions of its contract, so the deployed kernel keeps
+its original synchronization and no checking code.
+
+**API:** `check(kernel, inputs=None, *, num_sm=None)` from
+`tirx_harness.megaverify.check` returns an `MkCheckReport`. `num_sm` is the
+number of SMs the launch runs on; `None` runs every CTA at once.
+
+The kernel must be decomposed. For example, the vector-add kernel as one task,
+which takes its inputs and output from the launch and gives them back at its
+end:
+
+```python
+import numpy as np
+import tirx_kernels.tirx_lite as txl
+from tirx_harness import megaverify as mk
+from tirx_harness.megaverify.check import check
+from tirx_harness.megaverify.permission import R, W
+
+
+@txl.kernel()
+def kernel(
+    a: txl.Tensor((32,), "float32"),
+    b: txl.Tensor((32,), "float32"),
+    out: txl.Tensor((32,), "float32"),
+):
+    txl.device_entry(launch=txl.cuda.LaunchConfig(grid=1, block=32))
+    lane = txl.lane_id()
+    x = txl.local_scalar("float32")
+    y = txl.local_scalar("float32")
+    launch = mk.link()  # the kernel's inputs and outputs
+    with mk.task("add", 0):
+        mk.take(launch, 0, owns=(R(a), R(b), W(out)))
+        txl.ptx.ld.global_.f32(x, a.ptr_to([lane]))
+        txl.ptx.ld.global_.f32(y, b.ptr_to([lane]))
+        txl.ptx.st.global_.f32(out.ptr_to([lane]), x + y)
+        txl.cuda.cta_sync()  # every lane's write before the give
+        mk.give(launch, 0, owns=(R(a), R(b), W(out)))
+
+
+report = check(
+    kernel.func,
+    inputs={
+        "a": np.arange(32, dtype=np.float32),
+        "b": np.ones(32, dtype=np.float32),
+        "out": np.zeros(32, dtype=np.float32),
+    },
+)
+report.print()
+report.require_clean()
+```
+
+Save this as `check_megaverify.py` and run `python check_megaverify.py`.
+Without the `cta_sync`, the check reports that the give does not happen after
+the other lanes' writes.
+
+The arguments and the report interface are described in
+[Checker API](#checker-api); tasks, links, permissions and contracts in the
+[MegaVerify API](../api/megaverify.md). The 95 kernels under
+[`tests/megaverify`](https://github.com/mlc-ai/TIRx-kernels/tree/main/tests/megaverify) of TIRx-kernels are worked
+examples, such as a two-stage reduction whose stages hand over partial sums
+through a counter in global memory (`examples/reduce.py`).
+
+**Limitations.** The check covers the paths of the kernel that the given inputs
+select; choose inputs that together reach every path. A construct MegaVerify does
+not support yet makes the verdict `incomplete`, naming it.
+
 ## Checker API
 
-Synccheck and Racecheck share these public parameters:
+Synccheck, Racecheck, and MegaVerify share these public parameters:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -303,6 +404,9 @@ shape, strides, dtype, and swizzle parameters.
 | `.to_dict()` | JSON-safe report for an agent or artifact store. |
 | `.print()` | Human-readable findings and available source context. |
 | `.require_clean()` | Raise unless the verdict is `clean`. |
+
+MegaVerify's report has the same interface; its verdict is `clean`,
+`incomplete`, or `error`.
 
 A verdict covers the supplied specialization, launch, and inputs. The public
 checkers currently require a single kernel phase. Missing bindings,

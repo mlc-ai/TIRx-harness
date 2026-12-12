@@ -14,6 +14,7 @@ __pycache__/
 /*.egg-info/
 tools/build/
 tools/frontend-rs/target/
+tools/src/tirx_harness/megaverify/check/native/interp-rs/target/
 tools/dist/
 tools/src/*.egg-info/
 /evolution/*.egg-info/
