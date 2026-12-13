@@ -667,13 +667,21 @@ class Lamport(LinkContract):
         if width not in (4, 8, 16):
             raise ValueError("a Lamport record is 4, 8 or 16 bytes")
         if element not in (1, 2, 4) or not 0 <= sentinel < 1 << (8 * element):
-            raise ValueError("a Lamport element is 1, 2 or 4 bytes, and the sentinel one of its values")
+            raise ValueError(
+                "a Lamport element is 1, 2 or 4 bytes, and the sentinel one of its values"
+            )
         if report and (scope != "gpu" or width != 16 or sentinel != 0x80 << (8 * (element - 1))):
             raise ValueError(
-                "a Lamport take with report= copies 16-byte records at GPU scope; the sentinel is 0x80000000, "
-                "0x8000 or 0x80 (the element's sign bit)"
+                "a Lamport take with report= copies 16-byte records at GPU scope; "
+                "the sentinel is 0x80000000, 0x8000 or 0x80 (the element's sign bit)"
             )
-        self.scope, self.width, self.element, self.sentinel, self.report = scope, width, element, sentinel, report
+        self.scope, self.width, self.element, self.sentinel, self.report = (
+            scope,
+            width,
+            element,
+            sentinel,
+            report,
+        )
         mode = "lamport_report" if report else "lamport_load"
         self._marker_launch = f"{mode}:{element}:{sentinel:x}"
 
@@ -688,7 +696,9 @@ class Lamport(LinkContract):
     def _operands(self, at, what):
         """``at[1]``'s ``width // 4`` words: a list, a tuple or a local array."""
         if not isinstance(at, tuple) or len(at) != 2:
-            raise ValueError(f"a Lamport {what} requires at=(ptr, words), {self._words} uint32 words")
+            raise ValueError(
+                f"a Lamport {what} requires at=(ptr, words), {self._words} uint32 words"
+            )
         words = at[1]
         if isinstance(words, (list, tuple)):
             if len(words) != self._words:
@@ -713,7 +723,11 @@ class Lamport(LinkContract):
         for word in words:
             for k in range(4 // self.element):
                 shift = 8 * self.element * k
-                part = word if self.element == 4 else txl.bitwise_and(txl.shift_right(word, txl.uint32(shift)), txl.uint32(mask))
+                part = (
+                    word
+                    if self.element == 4
+                    else txl.bitwise_and(txl.shift_right(word, txl.uint32(shift)), txl.uint32(mask))
+                )
                 hits.append(part == txl.uint32(s))
         pending = hits[0]
         for hit in hits[1:]:
@@ -754,7 +768,9 @@ class Lamport(LinkContract):
                 load(*w, ptr)
             return
         if not isinstance(at, tuple) or len(at) != 5:
-            raise ValueError("a Lamport take with report= requires at=(src, dst, nbytes, bar, phase)")
+            raise ValueError(
+                "a Lamport take with report= requires at=(src, dst, nbytes, bar, phase)"
+            )
         src, dst, nbytes, bar, phase = at
         copy = (
             "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes"
@@ -768,7 +784,9 @@ class Lamport(LinkContract):
                 txl.ptx.mbarrier.arrive.expect_tx.shared.b64(bar, nbytes)
                 txl.ptx[copy](dst, src, nbytes, bar)
             txl.cuda.mbarrier_wait(bar, phase)
-            txl.ptx["mbarrier.test_wait.parity.phase_type::primary.shared.b64"](ready, report, bar, phase)
+            txl.ptx["mbarrier.test_wait.parity.phase_type::primary.shared.b64"](
+                ready, report, bar, phase
+            )
             txl.assign(phase, txl.bitwise_xor(phase, txl.uint32(1)))
 
 

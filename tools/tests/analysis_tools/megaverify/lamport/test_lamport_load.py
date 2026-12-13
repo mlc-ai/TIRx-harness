@@ -43,11 +43,17 @@ def _exchange(
         cta = txl.cta_id()
         lane = txl.lane_id()
         launch = mk.link()
-        lam = mk.link(mk.contracts.Lamport, scope="gpu", **NARROW) if narrow else mk.link(mk.contracts.Lamport, scope="gpu")
+        lam = (
+            mk.link(mk.contracts.Lamport, scope="gpu", **NARROW)
+            if narrow
+            else mk.link(mk.contracts.Lamport, scope="gpu")
+        )
         words = 2 if narrow else 4
         with txl.if_((cta == 0) & (lane == 0)), txl.then_():
             with mk.task("send", 0):
-                values = tuple(txl.reinterpret(txl.float32(k - 1.5), ty="uint32") for k in range(words))
+                values = tuple(
+                    txl.reinterpret(txl.float32(k - 1.5), ty="uint32") for k in range(words)
+                )
                 if sentinel_word:
                     values = (txl.uint32(0x80000000), *values[1:])
                 mk.give(lam, 0, at=(rec.ptr_to([0]), values), owns=())

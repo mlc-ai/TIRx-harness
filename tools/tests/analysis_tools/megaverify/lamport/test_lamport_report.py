@@ -40,12 +40,20 @@ def _exchange(*, givers=RECORDS, reader_tile=False, unfenced_give=False):
         giving = mk.link(mk.contracts.Lamport, scope="gpu") if unfenced_give else lam
         with txl.if_((cta == 0) & (lane < givers)), txl.then_():
             with mk.task("send", lane):
-                values = tuple(txl.reinterpret(txl.cast(lane * 4 + k, "float32"), ty="uint32") for k in range(4))
+                values = tuple(
+                    txl.reinterpret(txl.cast(lane * 4 + k, "float32"), ty="uint32")
+                    for k in range(4)
+                )
                 mk.give(giving, 0, at=(rec.ptr_to([lane * 4]), values), owns=())
         with txl.if_(cta == 1), txl.then_():
             with mk.task("receive", 0):
                 mk.take(launch, 0, owns=W(buf[:]))
-                mk.take(lam, 0, at=(rec.ptr_to([0]), buf.ptr_to([0]), RECORDS * 16, bar.ptr_to([0]), phase), owns=())
+                mk.take(
+                    lam,
+                    0,
+                    at=(rec.ptr_to([0]), buf.ptr_to([0]), RECORDS * 16, bar.ptr_to([0]), phase),
+                    owns=(),
+                )
                 mk.take(launch, 0, owns=W(out[:]))
                 with txl.if_(lane < RECORDS * 4), txl.then_():
                     v = txl.local_scalar("float32")
