@@ -1,1 +1,2 @@
 prune tools/src/tirx_harness/numsim/engine-rs/tests
+prune tools/examples

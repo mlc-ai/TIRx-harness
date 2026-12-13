@@ -1,0 +1,38 @@
+mode,item,checker,result,expected,seconds,ratio,noise,ours_us,original_us,note
+check,one_query_topk64,mk,clean,,0.22,,,,,
+check,invalid_flag_sms2,mk,clean,,0.78,,,,,
+check,persistent_sq4_topk320_sms2,mk,clean,,1.98,,,,,
+check,persistent_lengths_strides_sms2,mk,clean,,1.46,,,,,
+check,two_clusters_sq5_sms4,mk,clean,,1.37,,,,,
+check,persistent_invalid_nosink_sms2,mk,clean,,1.93,,,,,
+faults,no_q_released_fence@one_query_topk64,mk,warning,warning,,,,,,
+faults,no_final_store_wait@one_query_topk64,mk,error,error,,,,,,
+faults,dealloc_before_cluster_sync@one_query_topk64,mk,error,error,,,,,,
+faults,no_k_ready_give@one_query_topk64,mk,error,error,,,,,,
+faults,no_t_out_empty_fence@persistent_sq4_topk320_sms2,mk,warning,warning,,,,,,
+faults,short_output_sync@one_query_topk64,mk,error,error,,,,,,
+faults,no_tq_consumed_take@persistent_sq4_topk320_sms2,mk,error,error,,,,,,
+faults,no_max_logit@one_query_topk64,mk,error,error,,,,,,
+faults,k_empty_no_stage@persistent_sq4_topk320_sms2,mk,error,error,,,,,,
+faults,q_consumed_no_rows@persistent_sq4_topk320_sms2,mk,error,error,,,,,,
+faults,li_empty_no_cell@persistent_sq4_topk320_sms2,mk,error,error,,,,,,
+faults,valid_empty_no_word@persistent_sq4_topk320_sms2,mk,error,error,,,,,,
+faults,pair_exchange_no_slots@one_query_topk64,mk,error,error,,,,,,
+gpu,one_query_topk64,,correct,,,,,,,
+gpu,persistent_sq4_topk320_sms2,,correct,,,,,,,
+gpu,persistent_lengths_strides_sms2,,correct,,,,,,,
+gpu,persistent_invalid_nosink_sms2,,correct,,,,,,,
+gpu,invalid_flag_sms2,,correct,,,,,,,
+gpu,two_clusters_sq5_sms4,,correct,,,,,,,
+gpu,large_sq55_topk1280_sms2,,correct,,,,,,,
+gpu,pressure_smalltopk_dqk512_hq128_s4096_kv8192_topk1280,,correct,,,,,,,
+gpu,bench_smalltopk_dqk512_hq128_s4096_kv8192_topk1280,,correct,,,0.996,0.9891,1325.398,1330.664,
+gpu,bench_smalltopk_dqk512_hq128_s4096_kv32768_topk1280,,correct,,,1.0022,1.0005,1325.048,1322.116,
+gpu,bench_smalltopk_dqk512_hq128_s4096_kv65536_topk1280,,correct,,,1.0006,,1335.178,1334.402,
+defect,CTA 1 arrives on CTA 0's p_empty at CTA scope,mk,no control,error,,,,,,scope; PTX 8.7.1
+defect,CTA 1 arrives on CTA 0's so_full at CTA scope,mk,no control,error,,,,,,scope; PTX 8.7.1
+defect,CTA 1 arrives on CTA 0's t_out_empty at CTA scope,mk,no control,error,,,,,,scope; PTX 8.7.1
+defect,CTA 1's CLC readers release clc_empty at CTA scope,mk,no control,error,,,,,,scope; PTX 8.7.1
+defect,no tcgen05.fence::after_thread_sync after the q_released wait,mk,warning,warning,,,,,,tcgen05; PTX 9.7.17.6.4.2; control no_q_released_fence
+defect,no tcgen05.fence::before_thread_sync before the t_out_empty arrival,mk,warning,warning,,,,,,tcgen05; PTX 9.7.17.6.4.4; control no_t_out_empty_fence
+defect,cta_group::2 TMEM deallocation without synchronizing with the peer CTA,mk,error,error,,,,,,lifetime; PTX 9.7.17.7.1; control dealloc_before_cluster_sync

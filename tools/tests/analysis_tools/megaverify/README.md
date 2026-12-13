@@ -15,7 +15,7 @@ The checker's extension (`tools/src/tirx_harness/megaverify/check/native/interp-
 and rebuilt only when its sources change; `MK_CHECK_NATIVE` names a prebuilt library instead.
 
 The example kernels, with the tools that check them, fault them and compare them with their originals on the GPU, are
-under `tests/megaverify` of TIRx-kernels.
+under `tools/examples/megaverify`.
 
 ## Layout
 

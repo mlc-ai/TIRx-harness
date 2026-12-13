@@ -1,0 +1,24 @@
+MegaVerify examples (TIRx Harness)
+Copyright (c) 2026 TIRx authors
+
+This product includes modified software from cuDNN Frontend
+(https://github.com/NVIDIA/cudnn-frontend):
+
+cuDNN Frontend
+Copyright (c) 2020-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+This product includes modified software from FlashInfer
+(https://github.com/flashinfer-ai/flashinfer):
+
+FlashInfer
+Copyright 2025-2026 NVIDIA
+Copyright 2023-2026 FlashInfer community (https://flashinfer.ai/)
+
+This product includes modified software from DeepEP
+(https://github.com/deepseek-ai/DeepEP):
+
+DeepEP
+Copyright (c) 2025 DeepSeek
+
+Each ported file's header names its upstream project, commit, copyright and license. The upstream license texts
+are in licenses/.

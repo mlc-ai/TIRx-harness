@@ -469,7 +469,7 @@ An initial give at `(word, 0)` discharges the second half by declaring host init
 of that word. The first half is still checked, so a host that does not zero the word
 is caught. Other words on the same boundary retain their own reset obligations.
 
-**Controls.** The faults `contract_*` of the gemm and radix_topk_multi_cta examples (`tests/megaverify` of TIRx-kernels) break one
+**Controls.** The faults `contract_*` of the gemm and radix_topk_multi_cta examples (`tools/examples/megaverify`) break one
 precondition each and expect its error text: M-init (count, and visibility), M-first, M-count, C-count, C-excl, C-reset.
 C-launch and C-progress have no control on the examples. M-scope is tested by `tools/tests/analysis_tools/megaverify/rules/test_domains.py`; M-async has no control on the examples; C-round is
 a trace row. M-gen is tested by `tools/tests/analysis_tools/megaverify/rules/test_barrier_generation_order.py`.
@@ -582,7 +582,7 @@ remain within one Tile need no boundary.
   reads a part). PTX names
   neither; its `mma.sync` section calls scale data "scale matrix metadata", and
   DeepGEMM and CUTLASS copy scale factors and issue the MMA that reads them with
-  no wait. The examples `mega_moe` and `moe_fp8` (TIRx-kernels) rely on it.
+  no wait. The examples `mega_moe` and `moe_fp8` rely on it.
   A copy of CTA group 2 writes the same columns of both CTAs as one access, so
   an MMA paired with it through one CTA's columns follows its writes to both
   (an MMA of the pair reads each CTA's half of a joint scale-B region, at
@@ -634,7 +634,7 @@ A grid barrier in the cooperative-groups style reuses one uint32 word for every 
 reset. Each round has A givers. One of them, the flipper, adds `0x80000000 - (A - 1)`; the other A - 1 add 1. A
 complete round adds `0x80000000`: bit 31 of the word flips once and the low 31 bits return to their value. Each
 giver then waits until bit 31 differs from the value its own add read. The examples `moe_fp8` and `mega_moe`
-(TIRx-kernels) use this protocol.
+use this protocol.
 
 ### What the Impl emits
 

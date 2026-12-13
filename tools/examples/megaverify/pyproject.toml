@@ -1,0 +1,12 @@
+# Tool settings only: the examples are not a package and not part of the tirx-harness distribution.
+
+# TIRx-harness's rule set, on the package (mvtools).
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["examples"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "RUF"]
+# RUF001: the tools' text writes typographic signs (×, −) on purpose.
+ignore = ["RUF001", "UP028", "UP030", "UP031", "RUF043", "RUF059"]

@@ -2,7 +2,7 @@
 
 This document fixes what a Tile is and where its boundaries lie. [checker-design.md](checker-design.md) describes what the
 checker proves about a decomposition; this document describes how to choose one. Worked examples live under
-`tests/megaverify/examples/` of [TIRx-kernels](https://github.com/mlc-ai/TIRx-kernels/tree/main/tests/megaverify).
+[`tools/examples/megaverify/examples/`](../../examples/megaverify/README.md).
 
 ## 1. The two criteria
 
