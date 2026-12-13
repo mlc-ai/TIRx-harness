@@ -1,7 +1,7 @@
 # MegaVerify examples
 
 The example kernels of [MegaVerify](../../../docs/components/tools.md#megaverify), the correctness checker for GPU kernels in TIRx Harness
-(`tirx_harness.megaverify`): 95 kernels written in TIRx and decomposed into tasks and
+(`tirx_harness.megaverify`): 97 kernels written in TIRx and decomposed into tasks and
 links, each with its check configurations, its fault controls and its GPU test against a reference.
 
 MegaVerify checks a kernel on given inputs. If the kernel passes on an input, it has no data race or deadlock in

@@ -477,5 +477,23 @@
    "mla_dsv4_multishape"
   ],
   "what": "H128: only warp 4 waits a Q unit's release; warps 5-7 next wait the unit two phases on"
+ },
+ {
+  "family": "rubin_dsa_indexer",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "rubin_dsa_indexer_global"
+  ],
+  "what": "Lamport records written by st.relaxed.gpu and read by a bulk copy, without fence.proxy.async"
+ },
+ {
+  "family": "rubin_dsa_indexer",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "rubin_dsa_indexer_global"
+  ],
+  "what": "a CTA selecting two rows: the next row's bulk copy rewrites the Q buffer after the generic reads, without fence.proxy.async"
  }
 ]

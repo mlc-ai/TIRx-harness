@@ -374,7 +374,7 @@ the other lanes' writes.
 
 The arguments and the report interface are described in
 [Checker API](#checker-api); tasks, links, permissions and contracts in the
-[MegaVerify API](../api/megaverify.md). The 95 kernels under
+[MegaVerify API](../api/megaverify.md). The 97 kernels under
 {repo}`tools/examples/megaverify <tools/examples/megaverify/README.md>` are worked
 examples, such as a two-stage reduction whose stages hand over partial sums
 through a counter in global memory (`examples/reduce.py`).
