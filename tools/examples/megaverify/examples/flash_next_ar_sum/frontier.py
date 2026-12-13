@@ -34,6 +34,8 @@ _SMALL_CASES = (
     case("r2-t2", rank=2, tokens=2),
 )
 _LARGE_CASES = (case("r1-t8", rank=1, tokens=8),)
+# The capacity (AR_MAX_T tokens): the largest call the solution makes.
+_PRESSURE_CASES = (case("r1-t64", rank=1, tokens=64),)
 # The grid grows with the tokens (five CTAs a token).
 _COST_CASES = tuple(case(f"cost-r1-t{t}", rank=1, tokens=t) | {"series": "tokens", "size": t} for t in (4, 8, 16))
 _ALL = tuple(c["label"] for c in _SMALL_CASES)
@@ -186,10 +188,11 @@ class FlashNextArSum(Example):
     original, program = original, program
     small = _SMALL_CASES
     large = _LARGE_CASES
+    pressure = _PRESSURE_CASES
     cost = _COST_CASES
     faults = _FAULTS
     gpu_skip = {c["label"]: "four GPUs with symmetric memory (TP4); checked on the CPU only"
-                for c in _SMALL_CASES + _LARGE_CASES}
+                for c in _SMALL_CASES + _LARGE_CASES + _PRESSURE_CASES}
 
     def get_kernel(self, module, c):
         tokens = c["tokens"]

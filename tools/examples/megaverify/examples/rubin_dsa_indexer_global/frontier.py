@@ -35,12 +35,10 @@ _SMALL_CASES = (
     case("n512", length=512, budget=64, segments=((16, 512, 496),), mode="signed"),
     case("n512-ties", length=512, budget=64, segments=((16, 512, 496),), mode="ties"),
 )
-_LARGE_CASES = (
-    # SPR = 2: two CTAs take each record and write disjoint slices.
-    case("n1024", length=1024, budget=64, segments=((16, 1024, 1008),), mode="signed"),
-    # The benchmark's global-path workload (8192-2048-signed): R = 8, two row halves, SPR = 4, 128 CTAs (21 s).
-    case("bench-n8192", length=8192, budget=2048, segments=((16, 8192, 8064),), mode="signed"),
-)
+# SPR = 2: two CTAs take each record and write disjoint slices.
+_LARGE_CASES = (case("n1024", length=1024, budget=64, segments=((16, 1024, 1008),), mode="signed"),)
+# The benchmark's global-path workload (8192-2048-signed): R = 8, two row halves, SPR = 4, 128 CTAs.
+_PRESSURE_CASES = (case("bench-n8192", length=8192, budget=2048, segments=((16, 8192, 8064),), mode="signed"),)
 _COST_CASES = tuple(
     case(f"cost-n{n}", length=n, budget=64, segments=((16, n, n - 16),), mode="signed") | {"series": "length",
                                                                                              "size": n}
@@ -167,13 +165,14 @@ class RubinDsaIndexerGlobal(Example):
     meta = frozenset({"segments", "mode"})
     small = _SMALL_CASES
     large = _LARGE_CASES
+    pressure = _PRESSURE_CASES
     cost = _COST_CASES
     faults = _FAULTS
     defects = (
         Defect("lamport_proxy_fence", "proxy", "9.7.10.28.2", control="no_proxy_fence"),
         Defect("row_reuse_proxy_fence", "proxy", "9.7.10.28.2", control="no_reuse_fence"),
     )
-    gpu_skip = {c["label"]: "sm_107a (Rubin): no GPU; checked on the CPU only" for c in _SMALL_CASES + _LARGE_CASES}
+    gpu_skip = {c["label"]: "sm_107a (Rubin): no GPU; checked on the CPU only" for c in _SMALL_CASES + _LARGE_CASES + _PRESSURE_CASES}
 
     def get_kernel(self, module, c):
         length, budget = c["length"], c["budget"]
@@ -183,7 +182,8 @@ class RubinDsaIndexerGlobal(Example):
         return [_fill(length).func] + [kernel.func] * _LAUNCHES
 
     def checker_inputs(self, c):
-        d = _data(c["length"], c["budget"], c["segments"], c["mode"])
+        segments = tuple(map(tuple, c["segments"]))  # a worker receives the case as JSON, with lists
+        d = _data(c["length"], c["budget"], segments, c["mode"])
         return [{"scratch": d["scratch"]}] + [d] * _LAUNCHES
 
     def checker_options(self, c):

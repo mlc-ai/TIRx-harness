@@ -112,7 +112,7 @@ in epoch `e`. Every record of the row carries the id, so one copy take covers a 
 | E4 rows with `count <= B` (including `count = 0`) written directly by every tile; a second segment with `base > 0` | `n256-s2` |
 | E5 two CTAs take each record (`SPR = 2`) and write disjoint slices | large `n1024` |
 | E6 data: ties (`n512-ties`), signed (the others) | |
-| E7 the benchmark's workload: `R = 8`, two row halves, two rows a warp, `SPR = 4`, 128 CTAs | large `bench-n8192` |
+| E7 the benchmark's workload: `R = 8`, two row halves, two rows a warp, `SPR = 4`, 128 CTAs | pressure `bench-n8192` |
 
 The sequence starts with a fill launch (the host's sentinel fill of both parities). `counter` starts at zero;
 the same `scratch` and `counter` arrays carry through the sequence.

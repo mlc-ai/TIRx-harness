@@ -5,7 +5,7 @@ The example kernels of [MegaVerify](../../../docs/components/tools.md#megaverify
 links, each with its check configurations, its fault controls and its GPU test against a reference.
 
 MegaVerify checks a kernel on given inputs. If the kernel passes on an input, it has no data race or deadlock in
-any execution order on that input. On these kernels it found 50 bugs in the original code of 50 of them.
+any execution order on that input. On these kernels it found 52 bugs in the original code of 51 of them.
 
 ## Installation
 

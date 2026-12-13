@@ -74,6 +74,7 @@ takes this rank's record from each other rank's buffer and restores it.
 | L2 two tokens; rank in the middle of the four | `r2-t2` |
 | L3 slot reuse: launch 3 reuses slot 0 after launch 1's restore | every frontier (slots 0, 1, 0) |
 | L4 a larger grid (40 CTAs) | large `r1-t8` |
+| L5 the capacity: `AR_MAX_T = 64` tokens, 320 CTAs | pressure `r1-t64` |
 
 ## Faults
 

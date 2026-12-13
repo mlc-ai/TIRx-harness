@@ -51,8 +51,8 @@ for races among themselves, and its bytes must stay apart from Tile regions unle
 ### 1.5 Links, handoffs and occurrences
 
 `mk.link(contract, ...)` declares a link on a synchronization resource; `mk.link()` is the launch link. A link has
-a contract (Mbarrier, NamedBarrier, WarpSync, Counter, BulkGroup, CpAsyncGroup, Launch, Collection), a domain
-(warp, CTA, cluster, grid), and its gives a completion (thread, init, target, tcgen05, cp.async, available).
+a contract (Mbarrier, NamedBarrier, WarpSync, Counter, BulkGroup, CpAsyncGroup, Lamport, Launch, Collection), a
+domain (warp, CTA, cluster, grid), and its gives a completion (thread, init, target, tcgen05, cp.async, available).
 
 A handoff is one round of a link: `give(link, round, ...)` and `take(link, round, ...)` name the same round id. Its
 occurrence is the handoff's physical instance, keyed by (link, domain instance, round) and bound to the barrier
