@@ -86,6 +86,7 @@ pub(crate) struct Scope {
     pub(crate) word_wait: Option<(crate::PhysicalByteSpan, DeclaredWordWaitPlan)>,
     pub(crate) fence: Option<bool>,
     pub(crate) resets: Vec<(usize, crate::PhysicalByteSpan)>,
+    pub(crate) lamport: crate::lamport::LamportScope,
 }
 
 pub(crate) struct GiveScope {
@@ -231,6 +232,11 @@ pub struct LaunchState {
     /// C-excl, checked at whichever comes second: the words a protocol operation registered, and the Counter-link
     /// resource words accessed outside the protocol before (the first such warp), under one lock.
     pub(crate) counter_words: Mutex<(HashSet<PhysicalByteSpan>, HashMap<PhysicalByteSpan, usize>)>,
+    /// Lamport records (impl-contracts §9): their events, what each held at the launch's start, and whether any
+    /// exists (L-excl).
+    pub(crate) lamport: Mutex<crate::lamport::Records>,
+    pub(crate) lamport_start: HashMap<PhysicalByteSpan, crate::lamport::Start>,
+    pub(crate) lamport_any: std::sync::atomic::AtomicBool,
     pub(crate) counter_clocks: Striped<(crate::PhysicalByteSpan, usize), Vec<(usize, crate::generation::SyncStamp)>>,
     /// Per warp, its Counter word events so far (resets and successful takes), and the lanes that made one.
     pub(crate) word_pos: Vec<std::sync::atomic::AtomicU32>,
@@ -266,6 +272,9 @@ impl LaunchState {
         Self {
             counter_resources: counter_resources.into_iter().collect(),
             counter_words: Mutex::new(Default::default()),
+            lamport: Mutex::new(Default::default()),
+            lamport_start: HashMap::default(),
+            lamport_any: std::sync::atomic::AtomicBool::new(false),
             topology,
             generic_only,
             resolver: Resolver::new(topology),

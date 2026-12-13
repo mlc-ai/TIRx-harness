@@ -44,13 +44,17 @@ impl LaunchState {
             MarkerKind::Take if launch => self.launcher_take(operation, marker),
             MarkerKind::Give if launch => self.launcher_give(operation, marker),
             MarkerKind::ContractEnter => self.contract_enter(operation, marker),
+            MarkerKind::Give if marker.contract() == Some(Contract::Lamport) => self.lamport_give(operation, marker),
             MarkerKind::Give => self.link_give(operation, marker),
             MarkerKind::ContractExit => self.contract_exit(operation),
             MarkerKind::Take => self.link_take(operation, marker),
             MarkerKind::Init => {
                 let warp = operation.id().global_warp_id();
-                self.scopes.slot(warp).take();
-                Ok(())
+                let scope = self.scopes.slot(warp).take();
+                match scope {
+                    Some(scope) if marker.contract() == Some(Contract::Lamport) => self.lamport_close(operation, marker, scope, false),
+                    _ => Ok(()),
+                }
             }
             kind => Err(self.diagnostics.incomplete(format!(
                 "{kind:?} marker on link contract {:?} is not supported yet",
@@ -156,6 +160,7 @@ impl LaunchState {
         let supported = match marker.contract() {
             Some(Contract::Mbarrier | Contract::NamedBarrier | Contract::WarpSync | Contract::BulkGroup | Contract::CpAsyncGroup) => true,
             Some(Contract::Counter) => marker.counter_kind().is_some(),
+            Some(Contract::Lamport) => true,
             _ => false,
         };
         if !supported {
@@ -167,7 +172,7 @@ impl LaunchState {
         if slot.is_some() {
             return Err(self.diagnostics.error(format!("warp {warp} nests link operations")));
         }
-        *slot = Some(Scope { marker: marker.clone(), mask: operation.active_mask(), give: None, wait: None, word_wait: None, fence: None, resets: Vec::new() });
+        *slot = Some(Scope { marker: marker.clone(), mask: operation.active_mask(), give: None, wait: None, word_wait: None, fence: None, resets: Vec::new(), lamport: Default::default() });
         Ok(())
     }
 
@@ -443,6 +448,10 @@ impl LaunchState {
         let Some(scope) = self.scopes.slot(warp).take() else {
             return Err(self.diagnostics.error(format!("warp {warp} ends a link operation it did not start")));
         };
+        if scope.marker.contract() == Some(Contract::Lamport) {
+            let marker = scope.marker.clone();
+            return self.lamport_close(operation, &marker, scope, false);
+        }
         if let Some(give) = &scope.give {
             let target = scope.marker.completion() == Some(Completion::Target);
             if !give.bound && scope.marker.protocol() == Some(Protocol::WarpRendezvous) {
@@ -500,6 +509,9 @@ impl LaunchState {
         };
         if marker.contract() == Some(Contract::Counter) {
             return self.counter_take(operation, marker, scope);
+        }
+        if marker.contract() == Some(Contract::Lamport) {
+            return self.lamport_close(operation, marker, scope, true);
         }
         let wait = if marker.protocol() == Some(Protocol::WarpRendezvous) {
             self.warp_wait(warp, mask)?

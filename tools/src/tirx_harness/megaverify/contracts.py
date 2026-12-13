@@ -636,6 +636,98 @@ class CpAsyncGroup(_GroupWait):
         txl.ptx.cp.async_.wait_group(pending)
 
 
+LAMPORT_SENTINEL = 0x80000000
+LAMPORT_POLL_COPY = (
+    "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes"
+    ".mbarrier::report::validity::per_16bytes::80000000.b128"
+)
+
+
+class Lamport(LinkContract):
+    """Records that carry their own readiness (impl-contracts §9). A record is 16
+    aligned bytes, four float32 values; the sentinel is -0.0 in every element.
+    No permission travels: ``owns=()`` always.
+
+    ``give(..., at=(ptr, (v0, v1, v2, v3)))`` stores the four values, each made
+    canonical (-0.0 becomes +0.0), with one 128-bit store at ``scope``.
+    ``init(at=ptr)`` stores the sentinel. A take polls until no checked element
+    is the sentinel: without ``report``, ``at=(ptr, w)`` loads one record into
+    the four uint32 registers ``w``; with ``report`` (one ``layout::v1`` mbarrier
+    per warp, initialized by the kernel), ``at=(ptr, dst, nbytes)`` copies
+    ``nbytes`` of records into the shared memory ``dst`` with a validity-
+    reporting bulk copy, issued by lane 0 and waited by the whole warp.
+    """
+
+    _domain = "grid"
+    _marker_resources = ()
+
+    def __init__(self, *, scope, report=None):
+        if scope not in ("gpu", "sys"):
+            raise ValueError("Lamport scope is 'gpu' or 'sys'")
+        if report is not None and scope != "gpu":
+            raise ValueError("a Lamport take with report= copies at GPU scope")
+        self.scope = scope
+        self.report = report
+        self._marker_launch = "lamport_report" if report is not None else "lamport_load"
+
+    def _declare(self):
+        """Called by ``mk.link`` at the kernel's top level: each warp's report-barrier phase."""
+        if self.report is not None:
+            self._phase = txl.local_scalar("uint32", init=txl.uint32(0))
+
+    def _marker_position(self, kind, id, at):
+        return ()
+
+    def _give(self, id, *, at=None, completion, tx=None):
+        if completion != "thread" or tx is not None:
+            raise ValueError("a Lamport give is a thread give")
+        if not isinstance(at, tuple) or len(at) != 2 or len(tuple(at[1])) != 4:
+            raise ValueError("a Lamport give requires at=(ptr, (v0, v1, v2, v3))")
+        ptr, values = at
+        bits = []
+        for value in values:
+            canonical = txl.local_scalar("float32")
+            txl.ptx["add.rn.f32"](canonical, value, txl.float32(0.0))
+            bits.append(txl.reinterpret(canonical, ty="uint32"))
+        packed = txl.local_scalar("uint128")
+        txl.ptx.mov.b128(packed, *bits)
+        txl.ptx[f"st.relaxed.{self.scope}.global.b128"](ptr, packed)
+
+    def init(self, *, at=None):
+        if at is None or isinstance(at, tuple):
+            raise ValueError("a Lamport init requires at=ptr")
+        s = txl.uint32(LAMPORT_SENTINEL)
+        txl.ptx.st.global_.v4.b32(at, s, s, s, s)
+
+    def _take(self, id, *, at=None):
+        s = txl.uint32(LAMPORT_SENTINEL)
+        if self.report is None:
+            if not isinstance(at, tuple) or len(at) != 2:
+                raise ValueError("a Lamport take requires at=(ptr, w)")
+            ptr, w = at
+            load = txl.ptx[f"ld.relaxed.{self.scope}.global.v4.b32"]
+            load(w[0], w[1], w[2], w[3], ptr)
+            with txl.while_(txl.Or(txl.Or(w[0] == s, w[1] == s), txl.Or(w[2] == s, w[3] == s))):
+                load(w[0], w[1], w[2], w[3], ptr)
+            return
+        if not isinstance(at, tuple) or len(at) != 3:
+            raise ValueError("a Lamport take with report= requires at=(ptr, dst, nbytes)")
+        src, dst, nbytes = at
+        bar = self.report.ptr_to([txl.warp_id()])
+        nbytes = txl.cast(nbytes, "uint32")
+        report = txl.local_scalar("uint32", init=txl.uint32(1))
+        ready = txl.local_scalar("uint32")
+        with txl.while_(report != txl.uint32(0)):
+            with txl.if_(txl.lane_id() == 0), txl.then_():
+                txl.ptx.mbarrier.arrive.expect_tx.shared.b64(bar, nbytes)
+                txl.ptx[LAMPORT_POLL_COPY](dst, src, nbytes, bar)
+            txl.cuda.mbarrier_wait(bar, self._phase)
+            txl.ptx["mbarrier.test_wait.parity.phase_type::primary.shared.b64"](
+                ready, report, bar, self._phase
+            )
+            txl.assign(self._phase, txl.bitwise_xor(self._phase, txl.uint32(1)))
+
+
 # Closed: a target-local object with init/give/take methods would silently
 # extend the trusted base without a reusable contract proof. Cluster barriers
 # and TCGEN pipeline order do not cross tasks.
@@ -647,5 +739,6 @@ LINK_CONTRACTS = frozenset(
         Counter,
         BulkGroup,
         CpAsyncGroup,
+        Lamport,
     }
 )

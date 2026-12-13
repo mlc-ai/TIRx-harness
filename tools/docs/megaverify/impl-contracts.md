@@ -704,6 +704,90 @@ Liveness: by K4 the wait returns only if all A givers of the round can execute (
 A launch that ends with every round complete leaves the word in the state the next launch requires. Mixing
 launches of the original and the port on one word is therefore safe: both protocols are the same.
 
+## 9. Lamport
+
+A record is 16 aligned bytes of global memory holding four 32-bit values. It is ready when no element holds the
+sentinel 0x80000000 (32-bit -0.0). The value carries its own readiness, so the handoff costs one round trip and
+needs no flag. No permission travels (`owns=()`): a take orders only the record's own bytes. The examples
+`flash_next_ar_sum` and `rubin_dsa_indexer_global` use this protocol.
+
+### What the Impl emits
+
+`mk.link(mk.contracts.Lamport, scope=s, report=None)` with s in `gpu`, `sys`. The take's form is fixed by the link:
+`report=` names one layout::v1 mbarrier per warp and selects the copy take (`scope="gpu"` only).
+
+- `give(lam, id, at=(ptr, (v0, v1, v2, v3)), owns=())`: `add.rn.f32 c_k, v_k, 0.0` for each value
+  (-0.0 + 0.0 = +0.0 in round-to-nearest; no other value maps to the sentinel), `mov.b128`, then
+  `st.relaxed.s.global.b128`.
+- `take(lam, id, at=(ptr, w), owns=())`, the load take: a loop of `ld.relaxed.s.global.v4.b32` into the four
+  registers w until no element is 0x80000000.
+- `take(lam, id, at=(src, dst, nbytes), owns=())`, the copy take: a loop in which lane 0 executes
+  `mbarrier.arrive.expect_tx` of nbytes and `cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80000000.b128`,
+  the warp waits for the primary phase and reads its report with `mbarrier.test_wait.parity.phase_type::primary`,
+  and the loop repeats while the report is set. The phase bit is a register the link declares.
+- `init(lam, at=ptr)`: `st.global.v4.b32` of four sentinels, the reset. It publishes nothing.
+
+### Hardware facts used
+
+- L1. A `.b128` store is one single-copy atomic 128-bit access (PTX `st`). The relaxed copy reads each element as a
+  strong access of its `.type` at gpu scope (PTX `cp.async.bulk`, `.relaxed`).
+- L2. The per-16-byte report compares a sampled element of each aligned 16-byte chunk with the sentinel
+  (CUDA Programming Guide 4.6.3, Table 15). The primary-phase wait returns the report predicate of the completed
+  phase; when it is false, the copy wrote bytes in which no sampled element was the sentinel (4.6.3.1).
+- L3. A strong read that observes a strong write, and a write after the read in program order, are ordered after
+  that write (PTX memory model: observation, then base causality order).
+- L4. Every write of a launch is visible to, and ordered before, the next launch on the same stream (K5).
+
+### Claim
+
+When a take of record r ends, its values are those of the give of r with the take's id, canonicalized. Nothing
+else is ordered by the take.
+
+### Derivation
+
+1. *The values the take accepts were written by one give.* Between two resets the only writes to r are at most one
+   give (L-excl, L-once). The give writes all 16 bytes in one access (L1), so a strong read sees either the reset's
+   sentinels or the give's values. With the copy take each sampled element is a strong read of one 4-byte element of
+   that write, so no sampled sentinel means the give's write (L1, L2).
+2. *The give is the one with the take's id.* The reset before the take is ordered before it (L-order), so the
+   take reads it or a later write. The next reset is ordered after the take, so the take does not read it.
+   The only other write in between is the segment's give (L-launch). Its id is the take's (L-id).
+3. *The take terminates on the give and not on stale data.* The record held the sentinel before the give
+   (L-launch: an init, or a launch that left it so, L4). Canonicalization keeps the give from writing the sentinel.
+4. *The reset after the take does not race.* The take's read observed the give, and the reset follows the read in
+   program order or by happens-before (L-order). By L3 the reset is ordered after the give.
+
+Liveness: the take returns only if the giver can run while it polls (L-progress).
+
+### Preconditions
+
+- **L-excl.** Only the link's gives, takes and inits access a record's bytes.
+- **L-order.** Within a launch, every init of a record is ordered by happens-before with every give and take of it,
+  and the writes of a record (gives and inits) are totally ordered by happens-before. An init after a give may
+  be ordered through the segment's takes, each of which observed the give.
+- **L-once.** Between two inits of a record, and between the sequence start and its first init, there is at most one give.
+- **L-launch.** Each take's segment, from the last init ordered before it to the next, has one give, and before
+  that give the record held the sentinel. A record given in an earlier launch of the sequence and not reset since
+  counts as given. A record no launch of the sequence wrote is not known to hold the sentinel: the sequence starts
+  with an init launch, the model of the host's fill.
+- **L-id.** The give of the record a take accepts names the take's id.
+- **L-scope.** Gives and takes access records with strong operations at gpu scope or wider.
+- **L-progress.** The giver can execute while the taker polls.
+
+### What the checker verifies
+
+| Precondition | Verified | By |
+|---|---|---|
+| L-excl | yes | a record's bytes are registered at its first link operation; a Tile or Residual access to them is an error, in either order |
+| L-order | trace | each event is checked against the record's earlier events when delivered (`word_ordered_after`); an event of another cluster counts as unordered |
+| L-once | trace | at launch end, the gives of each segment, with the state the earlier launches left |
+| L-launch | trace | at launch end; the state a launch leaves (sentinel, or given with an id) is carried to the next launch of the sequence |
+| L-id | trace | at launch end, the take's id against its segment's give |
+| L-scope | yes | the accesses inside the link operation: one aligned record per lane, strong at gpu scope or wider |
+| L-progress | partly | a load take whose give never comes is a reported deadlock; a copy take runs out of the loop budget (incomplete) |
+
+The check covers one rank. Another rank's gives come from a helper launch of the sequence that uses the same link.
+
 ## CUDA compilation of task and link markers
 
 Importing `tirx_harness.megaverify` registers `LowerMK` (`tools/src/tirx_harness/megaverify/lowering.py`) at the start of the

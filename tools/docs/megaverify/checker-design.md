@@ -380,6 +380,15 @@ claims it, it holds its generation open. Bulk and cp.async groups bind their giv
 releases the group's shared-memory sources, the full wait the rest (PTX 9.7.9.26.1.1). A group whose commit commits
 nothing is an error.
 
+### 3.20 Lamport
+
+A Lamport record's bytes are accessed only inside the link's gives, takes and inits (L-excl). Inside one, each
+lane accesses one aligned 16-byte record, strong at GPU scope or wider except the init (L-scope); a copy issued in
+a take reads its records for the whole warp. Each event is checked when delivered against the record's earlier
+ones (L-order). At launch end each record's events split into segments at its inits, and each segment has at most
+one give (L-once), which every take of the segment accepts with its id (L-launch, L-id). What a record holds at
+launch end is carried to the next launch of the sequence. The rules are in [impl-contracts.md](impl-contracts.md) §9.
+
 ## 4. Verdicts
 
 A verdict is `error` if any error was found, else `incomplete` if any construct could not be judged, else `clean`.

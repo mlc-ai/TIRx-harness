@@ -27,6 +27,9 @@ impl LaunchState {
             self.peer_shared_access(batch, warp)?;
         }
         self.pdl.check(batch, "global access").map_err(|e| self.diagnostics.error(e))?;
+        if space == PhysicalAccessSpace::Global && self.lamport_access(batch)? {
+            return Ok(());
+        }
         if space == PhysicalAccessSpace::Global && self.counter_access(batch)? {
             return Ok(());
         }

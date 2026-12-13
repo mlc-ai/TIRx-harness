@@ -273,7 +273,7 @@ impl LaunchState {
 
     /// `warp`'s `lane`, in `entry`, is ordered after the word event `event`: it is one of the event's threads,
     /// follows it in their instance, or took a handoff that one of them released after it.
-    fn word_ordered_after(&self, warp: usize, lane: usize, entry: &Entry, event: &counter::WordEvent) -> bool {
+    pub(super) fn word_ordered_after(&self, warp: usize, lane: usize, entry: &Entry, event: &counter::WordEvent) -> bool {
         (event.warp == warp && event.mask.contains(lane))
             || self.knows(warp, lane, event)
             || (entry.id == event.instance && event.intra.is_some_and(|stamp| lock(&entry.instance).word_ordered(stamp, warp, lane)))
@@ -288,7 +288,7 @@ impl LaunchState {
     }
 
     /// A word event of the lanes `mask` of `warp`: its position among the warp's word events.
-    fn word_event_pos(&self, warp: usize, mask: WarpMask) -> u32 {
+    pub(super) fn word_event_pos(&self, warp: usize, mask: WarpMask) -> u32 {
         use std::sync::atomic::Ordering::SeqCst;
         self.word_lanes[warp].fetch_or(mask.bits(), SeqCst);
         self.word_pos[warp].fetch_add(1, SeqCst) + 1

@@ -979,6 +979,14 @@ impl Inter {
         Ok(())
     }
 
+    /// A Tile took some of the bytes in this launch.
+    pub(super) fn tile_touched(&self, span: &Span) -> bool {
+        self.span_blocks(*span).any(|piece| {
+            let ledger = self.shard(&piece);
+            ledger.runs.get(&piece.storage).is_some_and(|runs| runs.range(..piece.end).next_back().is_some_and(|(_, run)| run.end > piece.start))
+        })
+    }
+
     pub(super) fn residual_touched(&self, span: &Span) -> bool {
         self.span_blocks(*span).any(|piece| self.residual_touched_block(&piece))
     }

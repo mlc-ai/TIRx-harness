@@ -60,6 +60,8 @@ impl LaunchReport {
 pub(super) struct Descriptors {
     launch: u32,
     written: HashMap<(AllocId, u64), u32>,
+    /// What each Lamport record holds after the earlier launches (impl-contracts §9).
+    lamport: crate::fasthash::HashMap<crate::PhysicalByteSpan, crate::lamport::Start>,
 }
 
 pub(super) const DESCRIPTOR_BYTES: u64 = 128;
@@ -244,7 +246,7 @@ pub(super) fn open(info: &LaunchInfo<'_>, descriptors: Descriptors) -> (Arc<Shar
             buffers.collect()
         })
         .collect();
-    let shared = Shared {
+    let mut shared = Shared {
         kernel: info.kernel_index,
         topology,
         state: LaunchState::new(
@@ -259,6 +261,7 @@ pub(super) fn open(info: &LaunchInfo<'_>, descriptors: Descriptors) -> (Arc<Shar
         order,
         descriptor_launch: descriptors.launch + 1,
     };
+    shared.state.lamport_start = descriptors.lamport;
     if program.requirements.overlapping_launch {
         // Every thread starts overlapping the prerequisite grid.
         for warp in 0..shared.topology.warp_count() {
@@ -276,10 +279,11 @@ pub(super) fn close(
     mut delta: Delta,
     failure: Option<CheckFailure>,
 ) -> (LaunchReport, Descriptors) {
+    let lamport = if failure.is_none() { shared.state.lamport_finish() } else { shared.state.lamport_start.clone() };
     let report: StateReport = shared.state.finish(failure.as_ref());
     delta.apply(&shared, &mut tables);
     let tables = Arc::try_unwrap(tables).unwrap_or_else(|t| (*t).clone());
-    let descriptors = Descriptors { launch: shared.descriptor_launch, written: tables.written };
+    let descriptors = Descriptors { launch: shared.descriptor_launch, written: tables.written, lamport };
     let report = LaunchReport {
         kernel: shared.kernel,
         errors: report.errors,

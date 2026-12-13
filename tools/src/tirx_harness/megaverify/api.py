@@ -236,11 +236,19 @@ def init(b, *, at=None):
     return out
 
 
+def _no_lamport_permission(b, owns):
+    from tirx_harness.megaverify.contracts import Lamport
+
+    if isinstance(b, Link) and type(b.contract) is Lamport and owns != ():
+        raise ValueError("a Lamport give or take hands over no permission: owns=()")
+
+
 def take(b: Link, id: Any, *, owns: Any, at: Any = None) -> None:
     """Take the permissions ``owns`` where the source waits."""
     _scope()
     from tirx_harness.megaverify.contracts import Counter
 
+    _no_lamport_permission(b, owns)
     sense = type(b.contract) is Counter and b.contract.sense
     # A sense take compares with the value its contract kept from the thread's last give; the marker
     # carries it for the checker's cross-check.
@@ -357,6 +365,7 @@ def give(
                 b.contract._give(id, at=at, completion=completion)
         return None
     _scope()
+    _no_lamport_permission(b, owns)
     if b.contract is None:
         if completion != "thread":
             raise ValueError("a launcher give has thread completion")

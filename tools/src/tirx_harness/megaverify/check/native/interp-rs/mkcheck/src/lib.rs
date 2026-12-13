@@ -12,6 +12,7 @@ mod events;
 mod fasthash;
 mod generation;
 mod inter;
+mod lamport;
 mod intra;
 mod launch;
 mod launcher;

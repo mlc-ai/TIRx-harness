@@ -173,6 +173,7 @@ pub(crate) enum Contract {
     BulkGroup,
     CpAsyncGroup,
     Counter,
+    Lamport,
     Launch,
     Collection,
     Other,
@@ -187,6 +188,7 @@ impl Contract {
             "BulkGroup" => Self::BulkGroup,
             "CpAsyncGroup" => Self::CpAsyncGroup,
             "Counter" => Self::Counter,
+            "Lamport" => Self::Lamport,
             "Launch" => Self::Launch,
             "Collection" => Self::Collection,
             _ => Self::Other,
@@ -204,6 +206,8 @@ pub(crate) enum Protocol {
     Bulk,
     CpAsync,
     Counter(CounterKind),
+    /// `report`: the take copies with a validity report.
+    Lamport { report: bool },
     Other,
 }
 
@@ -228,6 +232,8 @@ impl Protocol {
             "publication_ge" => Self::Counter(CounterKind::Publication { ge: true, unsigned: false }),
             "publication_eq" => Self::Counter(CounterKind::Publication { ge: false, unsigned: false }),
             "publication_eq_u32" => Self::Counter(CounterKind::Publication { ge: false, unsigned: true }),
+            "lamport_load" => Self::Lamport { report: false },
+            "lamport_report" => Self::Lamport { report: true },
             _ => Self::Other,
         }
     }

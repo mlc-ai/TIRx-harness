@@ -67,6 +67,8 @@ _LAUNCH = frozenset(
         "warp_rendezvous",
         "bulk",
         "cp_async",
+        "lamport_load",
+        "lamport_report",
     }
 )
 

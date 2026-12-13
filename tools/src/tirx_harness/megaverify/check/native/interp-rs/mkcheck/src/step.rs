@@ -625,7 +625,8 @@ impl Check<'_> {
     ) -> Result<(), CheckFailure> {
         match class {
             AsyncClass::Copy => {
-                let issue = self.issue_effect(operation, token, proxy, kind, accesses);
+                let mut issue = self.issue_effect(operation, token, proxy, kind, accesses);
+                self.shared.state.lamport_issue(&mut issue)?;
                 match group {
                     // Its group's members come with the commit (`GroupCommit`).
                     Some(domain) => self.shared.state.group_issue(&issue, group_domain(domain)),
