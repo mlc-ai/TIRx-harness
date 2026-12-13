@@ -92,6 +92,7 @@ fn special(ctx: &ExecCtx<'_>, sreg: SpecialReg, lane: usize) -> u64 {
         SpecialReg::ActiveMask => ctx.warp.active.bits() as u64,
         // SM id, clocks and grid id read a deterministic representative zero.
         SpecialReg::SmId => 0,
+        SpecialReg::LocalityDomainId => 0,
         SpecialReg::NSmId => NUM_SMS,
         SpecialReg::GridId => 0,
         SpecialReg::Clock => 0,

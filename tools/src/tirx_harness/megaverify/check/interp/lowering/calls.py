@@ -23,6 +23,7 @@ _SREGS = {
     "laneid": "LaneId",
     "warpid": "WarpInCta",
     "smid": "SmId",
+    "locality_domain_id": "LocalityDomainId",
     "nsmid": "NSmId",
     "gridid": "GridId",
     "clock": "Clock",

@@ -221,6 +221,8 @@ pub enum SpecialReg {
     ActiveMask,
     SmId,
     NSmId,
+    /// `%locality_domain_id`: the representative 0, as `SmId`.
+    LocalityDomainId,
     GridId,
     /// Reads the deterministic representative 0, as do `SmId`, `Clock64`,
     /// `GlobalTimer` and `GridId`.
