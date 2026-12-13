@@ -57,8 +57,8 @@ relay of `dsel`). The code stays the source's.
 | `tmem_done` arrive on `bars[4]`; `dealloc_after`'s wait | `freed`: Mbarrier, thread gives (lane 0 of each warp); take |
 | arrive on `sbar` (SMAP sample); the select's wait | `sampled`: Mbarrier, thread gives; takes |
 | `st.global.v4.b32` of sentinels into the other parity | `Lamport` init |
-| `add.rn.f32 cv, res, 0`, shuffles, `mov.b128`, `st.relaxed.gpu.global.b128` | `Lamport` give, id `epoch * 16 + row`; the canonicalization moves into the give |
-| the poll loop on `pbar[warp]` (expect_tx, report copy, wait, `test_wait.phase_type::primary`) | `Lamport` take, `report=pbar`, same id |
+| `mov.b128`, `st.relaxed.gpu.global.b128` | `Lamport` give, id `epoch * 16 + row` |
+| the poll loop on `pbar[warp]` (expect_tx, report copy, wait, `test_wait.phase_type::primary`) | `Lamport` take, `report=True`, same id, barrier `pbar[warp]` |
 | `cta_sync` inside the selection | kept, inside Task `select` |
 | `counter[cta]` relaxed load and store | thread 0's own word, Task `meta` |
 
@@ -84,20 +84,18 @@ in epoch `e`. Every record of the row carries the id, so one copy take covers a 
 ## Differences from the original
 
 1. The TMA barriers are armed after their copies (a spelling MK needs; the same phase completes).
-2. The Lamport give canonicalizes after the shuffles (`add.rn.f32 0.0` of each gathered value) instead of before
-   them; -0.0 + 0.0 = +0.0, the shuffles move bits, so the stored values are the same.
-3. Repair: `fence.proxy.async.global` after each give and each init (the contract's, with `report=`). The
+2. Repair: `fence.proxy.async.global` after each give and each init (the contract's, with `report=True`). The
    records are written through the generic proxy and read by the bulk copy through the async proxy: "Accessing
    the same memory location across multiple proxies needs a cross-proxy fence" (PTX 9.7.10.28.2). The original
    has no proxy fence between them (cross-proxy RAW).
-4. Thread 32 reads `tslot` in `allocate`, before warp 1's `meta` arrive, instead of at the start of the MMAs (it
+3. Thread 32 reads `tslot` in `allocate`, before warp 1's `meta` arrive, instead of at the start of the MMAs (it
    gives `tslot` away with the arrive).
-5. Every lane waits for the MMA commits once, at the start of the CTA's selection (source: lane 0 of each warp
+4. Every lane waits for the MMA commits once, at the start of the CTA's selection (source: lane 0 of each warp
    with records, for every row). Warps without records still load their part of the Q buffer into `vb` (masked
    to NaN later), so they need the buffer's permission too; a CTA that selects two rows holds it for both.
-6. Each warp synchronizes (`__syncwarp`) before returning the row ranges to the launch: the return releases
+5. Each warp synchronizes (`__syncwarp`) before returning the row ranges to the launch: the return releases
    every lane's reads of them.
-7. Repair: without `SMAP`, when a CTA selects more than one row (`G < 16`), `fence.proxy.async.shared::cta`
+6. Repair: without `SMAP`, when a CTA selects more than one row (`G < 16`), `fence.proxy.async.shared::cta`
    before the `cta_sync` that ends a row. The row's `vb` loads read the Q buffer through the generic proxy; the
    next row's copy writes it through the async proxy (PTX 9.7.10.28.2; the Nov 23 rule: generic read, then async
    write, is an error).
@@ -123,8 +121,8 @@ Every control on every small frontier unless noted.
 
 | Control | Change | Expected |
 |---|---|---|
-| `no_proxy_fence` | gives and inits through a link without `report=` (the original's stores; difference 3) | error (cross-proxy RAW) |
-| `no_reuse_fence` | the original's row end (difference 7); `n256-s2` only | error (cross-proxy) |
+| `no_proxy_fence` | gives and inits through a link without `report=True` (the original's stores; difference 2) | error (cross-proxy RAW) |
+| `no_reuse_fence` | the original's row end (difference 6); `n256-s2` only | error (cross-proxy) |
 | `reset_same_parity` | the init writes `par` instead of `1 - par` | error (L-order) |
 | `no_reset` | no init | error (L-once in epoch 2) |
 | `stale_epoch` | the take's id uses `epoch - 1` | error (L-id) |

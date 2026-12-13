@@ -48,6 +48,7 @@ def make_ar_sum(*, backend_config=None):
             txl.ptx.ld.global_.v4.b16(bits[0], bits[1], bits[2], bits[3], part.ptr_to([e]))
             for k in range(4):
                 txl.assign(v[k], _bits_to_f32(bits[k]))
+                txl.ptx["add.rn.f32"](v[k], v[k], txl.float32(0.0))
             send(lam, v, peers, cap, rank, slot, e)
             mk.give(launch, item, owns=(R(part[e : e + 4]), R(peers[0:WORLD])))
         with mk.task("reduce", item):
@@ -59,12 +60,13 @@ def make_ar_sum(*, backend_config=None):
 
 
 def send(lam, v, peers, cap, rank, slot, e):
-    """The record of this rank's partials into every rank's buffer (the give canonicalizes -0.0)."""
+    """The record of this rank's partials into every rank's buffer."""
+    vb = [txl.reinterpret(v[k], ty="uint32") for k in range(4)]
     mine = txl.local_scalar("int64", init=(slot + _i64(rank) * cap + e) * txl.int64(4))
     base = txl.alloc_local((1,), "uint64")
     for p in range(WORLD):
         txl.ptx.ld.global_.b64(base[0], peers.ptr_to([p]))
-        mk.give(lam, _i64(rank) * cap + e, at=(_gptr(base[0], mine), (v[0], v[1], v[2], v[3])), owns=())
+        mk.give(lam, _i64(rank) * cap + e, at=(_gptr(base[0], mine), vb), owns=())
 
 
 def exchange_and_store(lam, out, peers, cap, rank, slot, e):

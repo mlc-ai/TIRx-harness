@@ -636,105 +636,140 @@ class CpAsyncGroup(_GroupWait):
         txl.ptx.cp.async_.wait_group(pending)
 
 
-LAMPORT_SENTINEL = 0x80000000
-LAMPORT_POLL_COPY = (
-    "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes"
-    ".mbarrier::report::validity::per_16bytes::80000000.b128"
-)
-
-
 class Lamport(LinkContract):
-    """Records that carry their own readiness (impl-contracts §9). A record is 16
-    aligned bytes, four float32 values; the sentinel is -0.0 in every element.
-    No permission travels: ``owns=()`` always.
+    """Records that carry their own readiness (impl-contracts §9). A record is
+    ``width`` aligned bytes (4, 8 or 16) of ``element``-byte elements (1, 2 or 4);
+    it is not ready while any element is ``sentinel``. No permission travels:
+    ``owns=()`` always. The writer must never store the sentinel; a record that
+    holds it after its give is never taken (a deadlock the checker reports).
 
-    ``give(..., at=(ptr, (v0, v1, v2, v3)))`` stores the four values, each made
-    canonical (-0.0 becomes +0.0), with one 128-bit store at ``scope``.
-    ``init(at=ptr)`` stores the sentinel. With ``report``, both are followed by
-    ``fence.proxy.async.global``. A take polls until no checked element
-    is the sentinel: without ``report``, ``at=(ptr, w)`` loads one record into
-    the four uint32 registers ``w``; with ``report`` (one ``layout::v1`` mbarrier
-    per warp, initialized by the kernel), ``at=(ptr, dst, nbytes)`` copies
-    ``nbytes`` of records into the shared memory ``dst`` with a validity-
-    reporting bulk copy, issued by lane 0 and waited by the whole warp.
+    ``give(..., at=(ptr, words))`` stores ``width // 4`` uint32 words, as they
+    are, with one strong store at ``scope``. ``init(at=ptr)`` stores the
+    sentinel in every element. A take polls until no element is the sentinel:
+    without ``report``, ``at=(ptr, w)`` loads the record into the ``width // 4``
+    uint32 registers ``w``. With ``report=True`` (``scope="gpu"``, 16-byte
+    records, the sentinel 0x80000000, 0x8000 or 0x80: the patterns of
+    ``.mbarrier::report::validity::per_16bytes``), ``at=(src, dst, nbytes, bar,
+    phase)`` copies ``nbytes`` of records into the shared memory ``dst`` with a
+    validity-reporting bulk copy: lane 0 issues it on the ``layout::v1``
+    mbarrier ``bar``, the warp waits; ``phase``, the barrier's phase bit (a
+    uint32 local), is updated in place. A give is then one 128-bit store, since
+    the copy samples one element of each record, and gives and inits are
+    followed by ``fence.proxy.async.global``.
     """
 
     _domain = "grid"
     _marker_resources = ()
 
-    def __init__(self, *, scope, report=None):
+    def __init__(self, *, scope, width=16, element=4, sentinel=0x80000000, report=False):
         if scope not in ("gpu", "sys"):
             raise ValueError("Lamport scope is 'gpu' or 'sys'")
-        if report is not None and scope != "gpu":
-            raise ValueError("a Lamport take with report= copies at GPU scope")
-        self.scope = scope
-        self.report = report
-        self._marker_launch = "lamport_report" if report is not None else "lamport_load"
-
-    def _declare(self):
-        """Called by ``mk.link`` at the kernel's top level: each warp's report-barrier phase."""
-        if self.report is not None:
-            self._phase = txl.local_scalar("uint32", init=txl.uint32(0))
+        if width not in (4, 8, 16):
+            raise ValueError("a Lamport record is 4, 8 or 16 bytes")
+        if element not in (1, 2, 4) or not 0 <= sentinel < 1 << (8 * element):
+            raise ValueError("a Lamport element is 1, 2 or 4 bytes, and the sentinel one of its values")
+        if report and (scope != "gpu" or width != 16 or sentinel != 0x80 << (8 * (element - 1))):
+            raise ValueError(
+                "a Lamport take with report= copies 16-byte records at GPU scope; the sentinel is 0x80000000, "
+                "0x8000 or 0x80 (the element's sign bit)"
+            )
+        self.scope, self.width, self.element, self.sentinel, self.report = scope, width, element, sentinel, report
+        mode = "lamport_report" if report else "lamport_load"
+        self._marker_launch = f"{mode}:{element}:{sentinel:x}"
 
     def _marker_position(self, kind, id, at):
-        return ()
+        """A give's words: the checker checks no element is the sentinel."""
+        return self._operands(at, "give") if kind == "give" else ()
+
+    @property
+    def _words(self):
+        return self.width // 4
+
+    def _operands(self, at, what):
+        """``at[1]``'s ``width // 4`` words: a list, a tuple or a local array."""
+        if not isinstance(at, tuple) or len(at) != 2:
+            raise ValueError(f"a Lamport {what} requires at=(ptr, words), {self._words} uint32 words")
+        words = at[1]
+        if isinstance(words, (list, tuple)):
+            if len(words) != self._words:
+                raise ValueError(f"a Lamport {what} requires {self._words} uint32 words")
+            return tuple(words)
+        return tuple(words[k] for k in range(self._words))
+
+    def _vector(self):
+        return {1: "b32", 2: "v2.b32", 4: "v4.b32"}[self._words]
+
+    def _filled(self):
+        """A uint32 word with the sentinel in every element."""
+        word = 0
+        for k in range(4 // self.element):
+            word |= self.sentinel << (8 * self.element * k)
+        return txl.uint32(word)
+
+    def _pending(self, words):
+        """Whether any element of ``words`` is the sentinel."""
+        mask, s = (1 << (8 * self.element)) - 1, self.sentinel
+        hits = []
+        for word in words:
+            for k in range(4 // self.element):
+                shift = 8 * self.element * k
+                part = word if self.element == 4 else txl.bitwise_and(txl.shift_right(word, txl.uint32(shift)), txl.uint32(mask))
+                hits.append(part == txl.uint32(s))
+        pending = hits[0]
+        for hit in hits[1:]:
+            pending = txl.Or(pending, hit)
+        return pending
 
     def _give(self, id, *, at=None, completion, tx=None):
         if completion != "thread" or tx is not None:
             raise ValueError("a Lamport give is a thread give")
-        if not isinstance(at, tuple) or len(at) != 2 or len(tuple(at[1])) != 4:
-            raise ValueError("a Lamport give requires at=(ptr, (v0, v1, v2, v3))")
-        ptr, values = at
-        bits = []
-        for value in values:
-            canonical = txl.local_scalar("float32")
-            txl.ptx["add.rn.f32"](canonical, value, txl.float32(0.0))
-            bits.append(txl.reinterpret(canonical, ty="uint32"))
-        packed = txl.local_scalar("uint128")
-        txl.ptx.mov.b128(packed, *bits)
-        txl.ptx[f"st.relaxed.{self.scope}.global.b128"](ptr, packed)
+        ptr, words = at[0], self._operands(at, "give")
+        if self.report:
+            packed = txl.local_scalar("uint128")
+            txl.ptx.mov.b128(packed, *words)
+            txl.ptx.st.relaxed.gpu.global_.b128(ptr, packed)
+        else:
+            txl.ptx[f"st.relaxed.{self.scope}.global.{self._vector()}"](ptr, *words)
         self._proxy_fence()
 
     def init(self, *, at=None):
         if at is None or isinstance(at, tuple):
             raise ValueError("a Lamport init requires at=ptr")
-        s = txl.uint32(LAMPORT_SENTINEL)
-        txl.ptx.st.global_.v4.b32(at, s, s, s, s)
+        fill = self._filled()
+        txl.ptx[f"st.global.{self._vector()}"](at, *([fill] * self._words))
         self._proxy_fence()
 
     def _proxy_fence(self):
         """A copy take reads the record through the async proxy: the generic write
         needs a proxy fence (PTX 9.7.10.28.2)."""
-        if self.report is not None:
+        if self.report:
             txl.ptx.fence.proxy.async_.global_()
 
     def _take(self, id, *, at=None):
-        s = txl.uint32(LAMPORT_SENTINEL)
-        if self.report is None:
-            if not isinstance(at, tuple) or len(at) != 2:
-                raise ValueError("a Lamport take requires at=(ptr, w)")
-            ptr, w = at
-            load = txl.ptx[f"ld.relaxed.{self.scope}.global.v4.b32"]
-            load(w[0], w[1], w[2], w[3], ptr)
-            with txl.while_(txl.Or(txl.Or(w[0] == s, w[1] == s), txl.Or(w[2] == s, w[3] == s))):
-                load(w[0], w[1], w[2], w[3], ptr)
+        if not self.report:
+            ptr, w = at[0], self._operands(at, "take")
+            load = txl.ptx[f"ld.relaxed.{self.scope}.global.{self._vector()}"]
+            load(*w, ptr)
+            with txl.while_(self._pending(w)):
+                load(*w, ptr)
             return
-        if not isinstance(at, tuple) or len(at) != 3:
-            raise ValueError("a Lamport take with report= requires at=(ptr, dst, nbytes)")
-        src, dst, nbytes = at
-        bar = self.report.ptr_to([txl.warp_id()])
+        if not isinstance(at, tuple) or len(at) != 5:
+            raise ValueError("a Lamport take with report= requires at=(src, dst, nbytes, bar, phase)")
+        src, dst, nbytes, bar, phase = at
+        copy = (
+            "cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes"
+            f".mbarrier::report::validity::per_16bytes::{self.sentinel:x}.b128"
+        )
         nbytes = txl.cast(nbytes, "uint32")
         report = txl.local_scalar("uint32", init=txl.uint32(1))
         ready = txl.local_scalar("uint32")
         with txl.while_(report != txl.uint32(0)):
             with txl.if_(txl.lane_id() == 0), txl.then_():
                 txl.ptx.mbarrier.arrive.expect_tx.shared.b64(bar, nbytes)
-                txl.ptx[LAMPORT_POLL_COPY](dst, src, nbytes, bar)
-            txl.cuda.mbarrier_wait(bar, self._phase)
-            txl.ptx["mbarrier.test_wait.parity.phase_type::primary.shared.b64"](
-                ready, report, bar, self._phase
-            )
-            txl.assign(self._phase, txl.bitwise_xor(self._phase, txl.uint32(1)))
+                txl.ptx[copy](dst, src, nbytes, bar)
+            txl.cuda.mbarrier_wait(bar, phase)
+            txl.ptx["mbarrier.test_wait.parity.phase_type::primary.shared.b64"](ready, report, bar, phase)
+            txl.assign(phase, txl.bitwise_xor(phase, txl.uint32(1)))
 
 
 # Closed: a target-local object with init/give/take methods would silently

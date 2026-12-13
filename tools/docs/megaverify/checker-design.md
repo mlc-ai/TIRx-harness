@@ -383,7 +383,8 @@ nothing is an error.
 ### 3.20 Lamport
 
 A Lamport record's bytes are accessed only inside the link's gives, takes and inits (L-excl). Inside one, each
-lane accesses one aligned 16-byte record, strong at GPU scope or wider except the init (L-scope); a copy issued in
+lane accesses one aligned record of 4, 8 or 16 bytes, strong at GPU scope or wider except the init (L-scope); a
+give writes no sentinel element (L-value); a copy issued in
 a take reads its records for the whole warp. Each event is checked when delivered against the record's earlier
 ones (L-order). At launch end each record's events split into segments at its inits, and each segment has at most
 one give (L-once), which every take of the segment accepts with its id (L-launch, L-id). The writes a copy take reads

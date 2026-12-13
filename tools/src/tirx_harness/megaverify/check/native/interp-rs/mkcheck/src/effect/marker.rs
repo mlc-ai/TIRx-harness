@@ -206,8 +206,9 @@ pub(crate) enum Protocol {
     Bulk,
     CpAsync,
     Counter(CounterKind),
-    /// `report`: the take copies with a validity report.
-    Lamport { report: bool },
+    /// `report`: the take copies with a validity report; `element`: the bytes of an element; `sentinel`: the
+    /// value of a not-ready element.
+    Lamport { report: bool, element: u8, sentinel: u32 },
     Other,
 }
 
@@ -232,10 +233,23 @@ impl Protocol {
             "publication_ge" => Self::Counter(CounterKind::Publication { ge: true, unsigned: false }),
             "publication_eq" => Self::Counter(CounterKind::Publication { ge: false, unsigned: false }),
             "publication_eq_u32" => Self::Counter(CounterKind::Publication { ge: false, unsigned: true }),
-            "lamport_load" => Self::Lamport { report: false },
-            "lamport_report" => Self::Lamport { report: true },
-            _ => Self::Other,
+            _ => Self::lamport(name).unwrap_or(Self::Other),
         }
+    }
+}
+
+impl Protocol {
+    /// `lamport_{load,report}:<element>:<sentinel hex>`.
+    fn lamport(name: &str) -> Option<Self> {
+        let mut parts = name.split(':');
+        let report = match parts.next()? {
+            "lamport_load" => false,
+            "lamport_report" => true,
+            _ => return None,
+        };
+        let element = parts.next()?.parse::<u8>().ok().filter(|e| [1, 2, 4].contains(e))?;
+        let sentinel = u32::from_str_radix(parts.next()?, 16).ok()?;
+        parts.next().is_none().then_some(Self::Lamport { report, element, sentinel })
     }
 }
 

@@ -147,7 +147,7 @@ class _Scorer:
             txl.ptx.tcgen05.relinquish_alloc_permit.cta_group__1.sync.aligned()
             txl.ptx.tcgen05.fence__before_thread_sync()
             txl.cuda.warp_sync()
-            # Port: thread 32 reads the address before warp 1 gives it away (plan.md, difference 4).
+            # Port: thread 32 reads the address before warp 1 gives it away (plan.md, difference 3).
             with txl.if_(tid == 32), txl.then_():
                 txl.ptx.ld.shared.u32(tbase, self.tslot.ptr_to([0]))
             mk.give(self.meta, 0, at=(0, 0), owns=W(self.tslot[0:1]))
@@ -374,7 +374,8 @@ def _make_global(N, B, S, R=8, *, backend_config=_BACKEND):
         ri = _RowInfo(S)
         is_ri = _all(tid >= 128, tid < 128 + NQ)
         launcher = sc.launcher
-        lam = mk.link(mk.contracts.Lamport, scope="gpu", report=pbar)
+        lam = mk.link(mk.contracts.Lamport, scope="gpu", report=True)
+        poll_phase = txl.local_scalar("uint32", init=txl.uint32(0))  # the phase of the warp's report barrier
         if SMAP:
             sampled = mk.link(mk.contracts.Mbarrier, _Bar(sbar, 1))
         tbase = txl.local_scalar("uint32")
@@ -483,15 +484,15 @@ def _make_global(N, B, S, R=8, *, backend_config=_BACKEND):
                     mk.init(lam, at=scratch.ptr_to([row + (1 - par) * NQ, cw]))
                 with txl.if_(count > B + 1), txl.then_():
 
-                    # Port: the give canonicalizes the gathered values (plan.md, difference 2).
-                    val = txl.Select(vis, _u32(res), txl.uint32(NEG_INF_BITS))
+                    cv = txl.local_scalar("float32")
+                    txl.ptx.add.rn.f32(cv, res, txl.float32(0))
+                    val = txl.Select(vis, _u32(cv), txl.uint32(NEG_INF_BITS))
                     src = txl.shift_left(txl.bitwise_and(lane, txl.int32(7)), txl.int32(2))
                     g = [_shfl_idx(val, src + j) for j in range(4)]
                     lo4 = txl.bitwise_and(base, txl.int32(-4))
                     hi4 = txl.bitwise_and(base + count + 3, txl.int32(-4))
                     with txl.if_(_all(lane < 8, own4, c0 >= lo4, c0 < hi4)), txl.then_():
-                        mk.give(lam, record_id(epoch, row), at=(scratch.ptr_to([row + par * NQ, cw]),
-                                                                 [_f32(g[j]) for j in range(4)]), owns=())
+                        mk.give(lam, record_id(epoch, row), at=(scratch.ptr_to([row + par * NQ, cw]), g), owns=())
             with txl.if_(count == B + 1), txl.then_():
 
                 fm = _redux_f32("min", txl.Select(vis, res, _f32(txl.uint32(POS_INF_BITS))))
@@ -648,7 +649,7 @@ def _make_global(N, B, S, R=8, *, backend_config=_BACKEND):
                         txl.ptx.st.global_.b32(scores.ptr_to([row, slot]), _u32(sres[jj]))
             _ik_end(tk_dw)
         # The row ranges go back to the launch, for the select Task of the same threads; port: after a warp sync
-        # that orders the warp's reads of them (plan.md, difference 6).
+        # that orders the warp's reads of them (plan.md, difference 5).
         txl.cuda.warp_sync()
         mk.give(launcher, 0, owns=Rd(rinfo[0:32]))
         score.__exit__(None, None, None)
@@ -682,7 +683,7 @@ def _make_global(N, B, S, R=8, *, backend_config=_BACKEND):
                 nel = txl.local_scalar("int32", init=txl.min(hi4 - wlo, txl.int32(CH)))
                 with txl.if_(nel > 0), txl.then_():
                     mk.take(lam, record_id(epoch, row), at=(scratch.ptr_to([srow, wlo]), sc.qs.ptr_to([2 * warp * CH]),
-                                                            nel * 4), owns=())
+                                                            nel * 4, pbar.ptr_to([warp]), poll_phase), owns=())
                 for v in range(NV):
                     txl.ptx["ld.shared.v4.b32"](vb[4 * v], vb[4 * v + 1], vb[4 * v + 2], vb[4 * v + 3],
                                                sc.qs.ptr_to([2 * (warp * CH + v * 128 + lane * 4)]))
@@ -722,7 +723,7 @@ def _make_global(N, B, S, R=8, *, backend_config=_BACKEND):
                 emit_slice(row, base, count, lo4, s0, vb, tfb, tx, sj)
                 _ik_end(tk_e)
                 if G < NQ:
-                    # Repair: the next row's copy writes the Q buffer this row read (plan.md, difference 7).
+                    # Repair: the next row's copy writes the Q buffer this row read (plan.md, difference 6).
                     txl.ptx.fence.proxy.async_.shared__cta()
                     txl.cuda.cta_sync()
 
@@ -1012,7 +1013,7 @@ def _make_global(N, B, S, R=8, *, backend_config=_BACKEND):
         select = mk.task("select", cta)
         select.__enter__()
         mk.take(launcher, 0, owns=Rd(rinfo[0:32]))
-        # Port: every lane waits for the commits once, before the CTA's rows (plan.md, difference 5).
+        # Port: every lane waits for the commits once, before the CTA's rows (plan.md, difference 4).
         for h in range(HALVES):
             mk.take(sc.scored, h, at=(h, 0), owns=sc.q_rows(h))
         if not SEL:

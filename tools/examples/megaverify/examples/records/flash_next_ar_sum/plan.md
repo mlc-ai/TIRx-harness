@@ -40,7 +40,6 @@ CPU only: every frontier is `gpu_skip`.
 |---|---|
 | `griddepcontrol.wait`, `launch_dependents` (`pdl_prologue`) | kept, before every Task |
 | `ld.global.b64` of `peers[p]` | Residual read of a launch input |
-| `add.rn.f32 v, v, 0.0` of the partials | moves into the give (the contract canonicalizes) |
 | `st.volatile.global.v4.b32` into `peers[p]` | `Lamport` give, id `rank * cap + e` |
 | `ld.volatile.global.v4.b32` loop until no -0.0 | `Lamport` take, id `q * cap + e` |
 | the timeout `printf` and `trap` | removed (the contract has none) |
@@ -60,11 +59,9 @@ takes this rank's record from each other rank's buffer and restores it.
 
 ## Differences from the original
 
-1. The give is `st.relaxed.sys.global.b128` (one 128-bit store) instead of `st.volatile.global.v4.b32`
-   (relaxed.sys, four 32-bit elements). The load take checks every element, so both are correct here. The contract
-   has one give for both takes.
-2. The canonicalization `add.rn.f32 v, 0.0` is the give's.
-3. The poll has no timeout: no `clock64`, `printf` or `trap`.
+1. The give and the take are `st.relaxed.sys.global.v4.b32` and `ld.relaxed.sys.global.v4.b32` instead of
+   `.volatile` (PTX treats a volatile global access as relaxed.sys).
+2. The poll has no timeout: no `clock64`, `printf` or `trap`.
 
 ## Frontiers
 

@@ -706,26 +706,29 @@ launches of the original and the port on one word is therefore safe: both protoc
 
 ## 9. Lamport
 
-A record is 16 aligned bytes of global memory holding four 32-bit values. It is ready when no element holds the
-sentinel 0x80000000 (32-bit -0.0). The value carries its own readiness, so the handoff costs one round trip and
+A record is `width` aligned bytes of global memory (4, 8 or 16) of `element`-byte elements (1, 2 or 4). It is ready
+when no element holds the sentinel. The value carries its own readiness, so the handoff costs one round trip and
 needs no flag. No permission travels (`owns=()`): a take orders only the record's own bytes. The examples
 `flash_next_ar_sum` and `rubin_dsa_indexer_global` use this protocol.
 
 ### What the Impl emits
 
-`mk.link(mk.contracts.Lamport, scope=s, report=None)` with s in `gpu`, `sys`. The take's form is fixed by the link:
-`report=` names one layout::v1 mbarrier per warp and selects the copy take (`scope="gpu"` only).
+`mk.link(mk.contracts.Lamport, scope=s, width=16, element=4, sentinel=0x80000000, report=False)` with s in `gpu`,
+`sys`. The take's form is fixed by the link: `report=True` selects the copy take; it requires `scope="gpu"`,
+16-byte records and the sentinel 0x80000000, 0x8000 or 0x80 (the patterns of `.per_16bytes`). Below, `.v` is the
+vector of `width / 4` 32-bit words (`.b32`, `.v2.b32`, `.v4.b32`).
 
-- `give(lam, id, at=(ptr, (v0, v1, v2, v3)), owns=())`: `add.rn.f32 c_k, v_k, 0.0` for each value
-  (-0.0 + 0.0 = +0.0 in round-to-nearest; no other value maps to the sentinel), `mov.b128`, then
-  `st.relaxed.s.global.b128`. With `report=`, then `fence.proxy.async.global`.
-- `take(lam, id, at=(ptr, w), owns=())`, the load take: a loop of `ld.relaxed.s.global.v4.b32` into the four
-  registers w until no element is 0x80000000.
-- `take(lam, id, at=(src, dst, nbytes), owns=())`, the copy take: a loop in which lane 0 executes
-  `mbarrier.arrive.expect_tx` of nbytes and `cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80000000.b128`,
+- `give(lam, id, at=(ptr, words), owns=())`: the `width / 4` uint32 words, as they are, with
+  `st.relaxed.s.global.v`. With `report=True`, `mov.b128` and `st.relaxed.gpu.global.b128`, then
+  `fence.proxy.async.global`.
+- `take(lam, id, at=(ptr, w), owns=())`, the load take: a loop of `ld.relaxed.s.global.v` into the registers w
+  until no element is the sentinel.
+- `take(lam, id, at=(src, dst, nbytes, bar, phase), owns=())`, the copy take: a loop in which lane 0 executes
+  `mbarrier.arrive.expect_tx` of nbytes on the layout::v1 mbarrier `bar` and
+  `cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::<sentinel>.b128`,
   the warp waits for the primary phase and reads its report with `mbarrier.test_wait.parity.phase_type::primary`,
-  and the loop repeats while the report is set. The phase bit is a register the link declares.
-- `init(lam, at=ptr)`: `st.global.v4.b32` of four sentinels, the reset. With `report=`, then
+  and the loop repeats while the report is set. `phase` is the caller's uint32 local; each round flips it.
+- `init(lam, at=ptr)`: `st.global.v` of the sentinel in every element, the reset. With `report=True`, then
   `fence.proxy.async.global`. It publishes nothing.
 
 ### Hardware facts used
@@ -743,21 +746,21 @@ needs no flag. No permission travels (`owns=()`): a take orders only the record'
 
 ### Claim
 
-When a take of record r ends, its values are those of the give of r with the take's id, canonicalized. Nothing
-else is ordered by the take.
+When a take of record r ends, its values are those of the give of r with the take's id. Nothing else is ordered
+by the take.
 
 ### Derivation
 
 1. *The values the take accepts were written by one give.* Between two resets the only writes to r are at most one
-   give (L-excl, L-once). The give writes all 16 bytes in one access (L1), so a strong read sees either the reset's
-   sentinels or the give's values. With the copy take each sampled element is a strong read of one 4-byte element of
-   that write, so no sampled sentinel means the give's write (L1, L2). The writer's proxy fence after each generic
+   give (L-excl, L-once), so a strong read of an element sees the reset's sentinel or the give's element. The load
+   take reads every element and accepts none that is the sentinel. The copy take samples one element of each
+   record; the give writes all 16 bytes in one access (L1), so no sampled sentinel means the give's write (L1, L2). The writer's proxy fence after each generic
    write lets the copy's async-proxy reads see it (L5, L-proxy).
 2. *The give is the one with the take's id.* The reset before the take is ordered before it (L-order), so the
    take reads it or a later write. The next reset is ordered after the take, so the take does not read it.
    The only other write in between is the segment's give (L-launch). Its id is the take's (L-id).
 3. *The take terminates on the give and not on stale data.* The record held the sentinel before the give
-   (L-launch: an init, or a launch that left it so, L4). Canonicalization keeps the give from writing the sentinel.
+   (L-launch: an init, or a launch that left it so, L4). The give writes no sentinel (L-value).
 4. *The reset after the take does not race.* The take's read observed the give, and the reset follows the read in
    program order or by happens-before (L-order). By L3 the reset is ordered after the give.
 
@@ -776,6 +779,8 @@ Liveness: the take returns only if the giver can run while it polls (L-progress)
   with an init launch, the model of the host's fill.
 - **L-id.** The give of the record a take accepts names the take's id.
 - **L-scope.** Gives and takes access records with strong operations at gpu scope or wider.
+- **L-value.** No element a give writes is the sentinel. The kernel makes its values canonical where -0.0 is the
+  sentinel (`add.rn.f32 v, v, 0.0`).
 - **L-proxy.** A write of this launch that a copy take reads (the init that starts its segment, the segment's give)
   is followed by its writer's `fence.proxy.async` (global or whole).
 - **L-progress.** The giver can execute while the taker polls.
@@ -790,6 +795,7 @@ Liveness: the take returns only if the giver can run while it polls (L-progress)
 | L-launch | trace | at launch end; the state a launch leaves (sentinel, or given with an id) is carried to the next launch of the sequence |
 | L-id | trace | at launch end, the take's id against its segment's give |
 | L-scope | yes | the accesses inside the link operation: one aligned record per lane, strong at gpu scope or wider |
+| L-value | trace | the give's words, read at its marker, element by element |
 | L-proxy | trace | at launch end, each write a copy take reads; a write with no proxy fence of its lane after it in the link operation is an error (cross-proxy RAW) |
 | L-progress | partly | a load take whose give never comes is a reported deadlock; a copy take runs out of the loop budget (incomplete) |
 

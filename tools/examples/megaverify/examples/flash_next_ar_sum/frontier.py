@@ -63,9 +63,8 @@ _FAULTS = {
         _all(),
     ),
     "raw_give": Fault(
-        "        mk.give(lam, _i64(rank) * cap + e, at=(_gptr(base[0], mine), (v[0], v[1], v[2], v[3])), owns=())\n",
+        "        mk.give(lam, _i64(rank) * cap + e, at=(_gptr(base[0], mine), vb), owns=())\n",
         # validation fault: the original's store
-        "        vb = [txl.reinterpret(v[k], ty=\"uint32\") for k in range(4)]\n"
         "        txl.ptx[\"st.volatile.global.v4.b32\"](_gptr(base[0], mine), vb[0], vb[1], vb[2], vb[3])\n",
         _all(),
     ),
@@ -139,9 +138,10 @@ def _peers(tokens, give, take):
                         txl.ptx.ld.global_.v4.b16(bits[0], bits[1], bits[2], bits[3], parts.ptr_to([q * n + e]))
                         for k in range(4):
                             txl.assign(v[k], _bits_to_f32(bits[k]))
+                            txl.ptx["add.rn.f32"](v[k], v[k], txl.float32(0.0))
                         off = (give_slot + txl.int64(q) * cap + e) * txl.int64(4)
-                        mk.give(lam, txl.int64(q) * cap + e, at=(_gptr(base[0], off), (v[0], v[1], v[2], v[3])),
-                                owns=())
+                        mk.give(lam, txl.int64(q) * cap + e, at=(_gptr(base[0], off),
+                                [txl.reinterpret(v[k], ty="uint32") for k in range(4)]), owns=())
                 mk.give(launch, item, owns=(R(parts[0 : WORLD * tokens * H]), R(peers[0:WORLD])))
         if take:
             with mk.task("peer_receive", item):

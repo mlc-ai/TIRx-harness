@@ -7,15 +7,22 @@ from tirx_harness import megaverify as mk
 from tirx_harness.megaverify.check import check_sequence
 
 RECORDS = 2
+NARROW = dict(width=8, element=2, sentinel=0x8000)
 
 
-@cuda_kernel(warps=1, grid=1)
-def reset(rec: txl.Tensor((RECORDS * 4,), txl.f32)):
-    # The host's fill with the sentinel, as a launch.
-    lam = mk.link(mk.contracts.Lamport, scope="gpu")
-    with txl.if_(txl.lane_id() < RECORDS), txl.then_():
-        with mk.task("reset", txl.lane_id()):
-            mk.init(lam, at=rec.ptr_to([txl.lane_id() * 4]))
+def _reset(**record):
+    @cuda_kernel(warps=1, grid=1)
+    def kernel(rec: txl.Tensor((RECORDS * 4,), txl.f32)):
+        # The host's fill with the sentinel, as a launch.
+        lam = mk.link(mk.contracts.Lamport, scope="gpu", **record)
+        with txl.if_(txl.lane_id() < RECORDS), txl.then_():
+            with mk.task("reset", txl.lane_id()):
+                mk.init(lam, at=rec.ptr_to([txl.lane_id() * 4]))
+
+    return kernel
+
+
+reset = _reset()
 
 
 def _exchange(
@@ -25,8 +32,10 @@ def _exchange(
     second_give=False,
     resetter=1,
     residual_read=False,
+    sentinel_word=False,
+    narrow=False,
 ):
-    """CTA 0 gives record 0; CTA 1 takes it, stores the values and restores the sentinel (``restore``: "after"
+    """CTA 0 gives record 0 (``narrow``: an 8-byte record of 16-bit elements); CTA 1 takes it, stores the values and restores the sentinel (``restore``: "after"
     the take, "before" it, or None); ``resetter``: the CTA whose thread restores."""
 
     @cuda_kernel(warps=1, grid=3)
@@ -34,10 +43,13 @@ def _exchange(
         cta = txl.cta_id()
         lane = txl.lane_id()
         launch = mk.link()
-        lam = mk.link(mk.contracts.Lamport, scope="gpu")
+        lam = mk.link(mk.contracts.Lamport, scope="gpu", **NARROW) if narrow else mk.link(mk.contracts.Lamport, scope="gpu")
+        words = 2 if narrow else 4
         with txl.if_((cta == 0) & (lane == 0)), txl.then_():
             with mk.task("send", 0):
-                values = tuple(txl.float32(k - 1.5) for k in range(4))
+                values = tuple(txl.reinterpret(txl.float32(k - 1.5), ty="uint32") for k in range(words))
+                if sentinel_word:
+                    values = (txl.uint32(0x80000000), *values[1:])
                 mk.give(lam, 0, at=(rec.ptr_to([0]), values), owns=())
                 if second_give:
                     mk.give(lam, 0, at=(rec.ptr_to([0]), values), owns=())
@@ -45,10 +57,10 @@ def _exchange(
             with mk.task("receive", 0):
                 if restore == "before":
                     mk.init(lam, at=rec.ptr_to([0]))
-                w = txl.alloc_local((4,), "uint32")
-                mk.take(lam, take_id, at=(rec.ptr_to([0]), w), owns=())
+                w = txl.alloc_local((words,), "uint32")
+                mk.take(lam, take_id, at=(rec.ptr_to([0]), [w[k] for k in range(words)]), owns=())
                 mk.take(launch, 0, owns=W(out[:]))
-                for k in range(4):
+                for k in range(words):
                     txl.ptx.st.global_.b32(out.ptr_to([k]), w[k])
                 mk.give(launch, 0, owns=W(out[:]))
                 if restore == "after" and resetter == 1:
@@ -65,10 +77,10 @@ def _exchange(
     return kernel.func
 
 
-def _run(*kernels, reset_first=True):
+def _run(*kernels, reset_first=True, first=reset):
     # One record buffer for the whole sequence.
     rec, out = np.zeros(RECORDS * 4, np.float32), np.zeros(4, np.float32)
-    launches = [(reset.func, dict(rec=rec))] if reset_first else []
+    launches = [(first.func, dict(rec=rec))] if reset_first else []
     launches += [(k, dict(rec=rec, out=out)) for k in kernels]
     return check_sequence(
         launches, capture=(f"k{len(launches) - 1}:out",), max_workers=1, num_sm=3
@@ -90,6 +102,18 @@ def test_give_take_restore():
         0.5,
         1.5,
     ]
+
+
+def test_narrow_record():
+    # -1.5 and -0.5 have no 16-bit element 0x8000: the record is ready.
+    report = _run(_exchange(narrow=True), _exchange(narrow=True), first=_reset(**NARROW))
+    assert report["verdict"] == "clean", report
+    v = report["outputs"]["k2:out"]
+    assert np.frombuffer(bytes.fromhex(v["data_hex"]), np.float32).tolist()[:2] == [-1.5, -0.5]
+
+
+def test_give_of_the_sentinel():
+    _errors(_run(_exchange(sentinel_word=True)), "(L-value)")
 
 
 def test_no_restore_writes_over_an_earlier_give():
@@ -130,7 +154,7 @@ def test_owns_must_be_empty(what):
             lam = mk.link(mk.contracts.Lamport, scope="gpu")
             with mk.task("t", 0):
                 if what == "give":
-                    values = tuple(txl.float32(1.0) for _ in range(4))
+                    values = tuple(txl.uint32(1) for _ in range(4))
                     mk.give(lam, 0, at=(rec.ptr_to([0]), values), owns=W(rec[:]))
                 else:
                     w = txl.alloc_local((4,), "uint32")
@@ -159,7 +183,7 @@ def test_lowering():
     from tests.analysis_tools.megaverify.lamport.test_lamport_report import cuda_source
 
     source = cuda_source(_exchange(), "sm_100a")
-    assert "st.relaxed.gpu.global.b128" in source
+    assert "st.relaxed.gpu.global.v4.b32" in source
     assert "ld.relaxed.gpu.global.v4.b32" in source
     assert "fence.proxy.async" not in source  # the load take reads through the generic proxy
-    assert "add.rn.f32" in source
+    assert "add.rn.f32" not in source  # the give stores the words as they are

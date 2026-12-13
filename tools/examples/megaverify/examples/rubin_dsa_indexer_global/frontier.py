@@ -54,8 +54,8 @@ def _all(verdict="error"):
 _FAULTS = {
     # The gives and inits through a link without report=: the original's stores, no proxy fence.
     "no_proxy_fence": Fault(
-        ('        lam = mk.link(mk.contracts.Lamport, scope="gpu", report=pbar)\n', "mk.init(lam,", "mk.give(lam,"),
-        ('        lam = mk.link(mk.contracts.Lamport, scope="gpu", report=pbar)\n'
+        ('        lam = mk.link(mk.contracts.Lamport, scope="gpu", report=True)\n', "mk.init(lam,", "mk.give(lam,"),
+        ('        lam = mk.link(mk.contracts.Lamport, scope="gpu", report=True)\n'
          '        writer = mk.link(mk.contracts.Lamport, scope="gpu")  # validation fault\n',
          "mk.init(writer,", "mk.give(writer,"),
         _all(),
@@ -76,8 +76,7 @@ _FAULTS = {
         _all(),
     ),
     "raw_give": Fault(
-        "                        mk.give(lam, record_id(epoch, row), at=(scratch.ptr_to([row + par * NQ, cw]),\n"
-        "                                                                 [_f32(g[j]) for j in range(4)]), owns=())\n",
+        "                        mk.give(lam, record_id(epoch, row), at=(scratch.ptr_to([row + par * NQ, cw]), g), owns=())\n",
         # validation fault: the original's store, outside the contract
         "                        pk = txl.local_scalar(\"uint128\")\n"
         "                        txl.ptx.mov.b128(pk, g[0], g[1], g[2], g[3])\n"

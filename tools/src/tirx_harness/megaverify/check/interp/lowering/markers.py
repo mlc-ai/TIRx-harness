@@ -4,6 +4,8 @@ without an access (``MemMods.metadata``) and must not change during the launch.
 
 from __future__ import annotations
 
+import re
+
 from typing import TYPE_CHECKING, Any
 
 from tvm_ffi import structural_visit
@@ -67,10 +69,9 @@ _LAUNCH = frozenset(
         "warp_rendezvous",
         "bulk",
         "cp_async",
-        "lamport_load",
-        "lamport_report",
     }
 )
+_LAMPORT = re.compile(r"lamport_(load|report):[124]:[0-9a-f]+")
 
 
 def _text(value: Any) -> str:
@@ -188,7 +189,7 @@ class MarkerMixin:
             raise _Unsupported(node, f"tirx.mk.link_event has unknown domain {domain!r}")
         launch = _text(payload[LINK_LAUNCH])
         counted = contract == "Counter" and launch in ("count", "sense")
-        if not counted and launch not in _LAUNCH:
+        if not counted and launch not in _LAUNCH and not _LAMPORT.fullmatch(launch):
             raise _Unsupported(node, f"tirx.mk.link_event has unknown launch contract {launch!r}")
         if (contract == "Collection") != (kind == "Collect"):
             raise _Unsupported(

@@ -1,11 +1,12 @@
 //! The Lamport link (impl-contracts §9): records whose values carry their own readiness. No permission travels;
-//! each record's gives, takes and inits are checked against L-excl, L-order, L-once, L-launch, L-id and L-scope.
+//! each record's gives, takes and inits are checked against L-excl, L-order, L-once, L-launch, L-id, L-scope and
+//! L-value.
 
 use super::*;
 use crate::counter::WordEvent;
 
-/// A record: 16 aligned bytes.
-pub(crate) const RECORD: usize = 16;
+/// A record of a copy take (`.per_16bytes`): 16 aligned bytes. Other records are 4, 8 or 16 aligned bytes.
+const COPIED: usize = 16;
 
 /// What a record holds when a launch starts, by the earlier launches of the sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,8 +59,8 @@ struct Log {
 #[derive(Default)]
 pub(crate) struct Records {
     logs: HashMap<PhysicalByteSpan, Log>,
-    /// The records' offsets by allocation, for L-excl.
-    offsets: HashMap<PhysicalAllocationId, BTreeSet<usize>>,
+    /// The records' offsets and widths by allocation, for L-excl.
+    offsets: HashMap<PhysicalAllocationId, BTreeMap<usize, usize>>,
 }
 
 fn who(event: &WordEvent) -> String {
@@ -67,8 +68,8 @@ fn who(event: &WordEvent) -> String {
 }
 
 fn record(span: &PhysicalByteSpan) -> Result<(), String> {
-    if span.byte_len() != RECORD || span.byte_offset() % RECORD != 0 {
-        return Err(format!("a Lamport record is 16 aligned bytes, but the operation accesses {span}"));
+    if ![4, 8, 16].contains(&span.byte_len()) || span.byte_offset() % span.byte_len() != 0 {
+        return Err(format!("a Lamport record is 4, 8 or 16 aligned bytes, but the operation accesses {span}"));
     }
     Ok(())
 }
@@ -157,11 +158,11 @@ impl LaunchState {
             return Err(self.diagnostics.error(format!("a copy in a Lamport take by warp {warp} writes global memory")));
         }
         for (lane, span) in spans {
-            if span.byte_offset() % RECORD != 0 || span.byte_len() % RECORD != 0 {
-                return Err(self.diagnostics.error(format!("a Lamport take copies whole records, but its copy reads {span}")));
+            if span.byte_offset() % COPIED != 0 || span.byte_len() % COPIED != 0 {
+                return Err(self.diagnostics.error(format!("a Lamport take copies whole 16-byte records, but its copy reads {span}")));
             }
-            for k in 0..span.byte_len() / RECORD {
-                let one = PhysicalByteSpan::new(span.allocation(), span.byte_offset() + k * RECORD, RECORD).expect("non-empty");
+            for k in 0..span.byte_len() / COPIED {
+                let one = PhysicalByteSpan::new(span.allocation(), span.byte_offset() + k * COPIED, COPIED).expect("non-empty");
                 self.lamport_register(&one)?;
                 if let Some(scope) = self.scopes.slot(warp).as_mut() {
                     scope.lamport.accesses.push((lane, one, false, false));
@@ -180,7 +181,10 @@ impl LaunchState {
             )));
         }
         let mut records = guard(&self.lamport);
-        records.offsets.entry(span.allocation()).or_default().insert(span.byte_offset());
+        if let Some(at) = records.overlapping(span).filter(|at| at != span) {
+            return Err(self.diagnostics.error(format!("the Lamport record {at} is also accessed as the record {span}")));
+        }
+        records.offsets.entry(span.allocation()).or_default().insert(span.byte_offset(), span.byte_len());
         self.lamport_any.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
     }
@@ -204,6 +208,22 @@ impl LaunchState {
         let warp = operation.id().global_warp_id();
         let lane = operation.active_mask().first().unwrap_or(0);
         let id = marker.values().first().map_or(0, |v| v[lane]);
+        // L-value: a give never stores the sentinel; its record would never be taken.
+        if let Some(Protocol::Lamport { element, sentinel, .. }) = marker.protocol() {
+            let (bits, mask) = (8 * u32::from(element), u64::MAX >> (64 - 8 * u32::from(element)));
+            for lane in operation.active_mask().lanes() {
+                for (w, word) in marker.values().iter().skip(1).enumerate() {
+                    for k in 0..32 / bits {
+                        if (word[lane] as u64 >> (bits * k)) & mask == u64::from(sentinel) {
+                            return Err(self.diagnostics.error(format!(
+                                "the give {id} by warp {warp} lane {lane} stores the sentinel {sentinel:#x} in element {} of its record; no take accepts it (L-value)",
+                                w as u32 * (32 / bits) + k
+                            )));
+                        }
+                    }
+                }
+            }
+        }
         match self.scopes.slot(warp).as_mut() {
             Some(scope) => scope.lamport.give = Some(id),
             None => return Err(self.diagnostics.error(format!("warp {warp} gives outside its link operation"))),
@@ -231,7 +251,7 @@ impl LaunchState {
                 unfenced.insert(lane);
             }
         }
-        let report = marker.protocol() == Some(Protocol::Lamport { report: true });
+        let report = matches!(marker.protocol(), Some(Protocol::Lamport { report: true, .. }));
         if report && take {
             let spans = by_lane.values().flatten().copied().collect::<BTreeSet<_>>();
             by_lane = mask.lanes().map(|lane| (lane, spans.clone())).collect();
@@ -404,8 +424,8 @@ impl LaunchState {
 impl Records {
     fn overlapping(&self, span: &PhysicalByteSpan) -> Option<PhysicalByteSpan> {
         let offsets = self.offsets.get(&span.allocation())?;
-        let lo = span.byte_offset().saturating_sub(RECORD - 1);
-        let at = offsets.range(lo..span.byte_end()).next()?;
-        PhysicalByteSpan::new(span.allocation(), *at, RECORD).ok()
+        let lo = span.byte_offset().saturating_sub(15);
+        let (at, len) = offsets.range(lo..span.byte_end()).find(|(at, len)| *at + *len > span.byte_offset())?;
+        PhysicalByteSpan::new(span.allocation(), *at, *len).ok()
     }
 }

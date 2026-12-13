@@ -38,7 +38,7 @@ take to the instructions of its synchronization:
 | `Counter(words)` | an atomic add on a global word | a poll until a count |
 | `BulkGroup` | `cp.async.bulk.commit_group` | `cp.async.bulk.wait_group[.read] n` |
 | `CpAsyncGroup` | `cp.async.commit_group` | `cp.async.wait_group n` |
-| `Lamport(scope=, report=)` | a 128-bit store of a 16-byte record | a poll until no element is the sentinel |
+| `Lamport(scope=, width=, element=, sentinel=, report=)` | a store of a record | a poll until no element is the sentinel |
 
 `Mbarrier` also covers cluster-scope barriers (`scope="cluster"`), arrivals on
 another CTA's barrier (`remote=`), and 2-CTA tcgen05 commits (`cta_group=2`).
@@ -78,13 +78,15 @@ empty ring slot or a zeroed counter. On a `Counter` link, `weight` is the
 increment of the give's atomic add. `pred` restricts the give to the lanes
 where it holds, as the source's predicated arrive does.
 
-On a `Lamport` link, a record carries its own readiness: a give stores four
-`float32` values with `at=(ptr, (v0, v1, v2, v3))`, `mk.init(link, at=ptr)`
-stores the sentinel (-0.0 in every element) before a record is reused, and no
-permission travels (`owns=()`). A take loads one record with `at=(ptr, w)`;
-with `report=`, one `layout::v1` mbarrier per warp, it copies `nbytes` of
-records into shared memory with `at=(ptr, dst, nbytes)` through a
-validity-reporting bulk copy.
+On a `Lamport` link, a record of `width` bytes (default 16) carries its own
+readiness: a give stores `width // 4` uint32 words as they are with
+`at=(ptr, words)`, and no word may hold the sentinel (default 0x80000000 in
+every 4-byte element). `mk.init(link, at=ptr)` stores the sentinel before a
+record is reused, and no permission travels (`owns=()`). A take loads one
+record with `at=(ptr, w)`; with `report=True` it copies `nbytes` of records
+into shared memory with `at=(src, dst, nbytes, bar, phase)` through a
+validity-reporting bulk copy on the `layout::v1` mbarrier `bar`, flipping the
+caller's phase bit `phase`.
 
 ## Permissions
 
