@@ -479,6 +479,7 @@ impl Check<'_> {
                     Some(Window::SharedCluster) => ProxyAsyncFenceScope::SharedCluster,
                 };
                 self.shared.state.proxy_async_fence(operation, scope);
+                self.shared.state.lamport_fence(operation, scope);
                 Ok(())
             }
             FenceEvent::TcgenBefore => self.shared.state.tcgen_fence(operation, true),

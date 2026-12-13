@@ -718,14 +718,15 @@ needs no flag. No permission travels (`owns=()`): a take orders only the record'
 
 - `give(lam, id, at=(ptr, (v0, v1, v2, v3)), owns=())`: `add.rn.f32 c_k, v_k, 0.0` for each value
   (-0.0 + 0.0 = +0.0 in round-to-nearest; no other value maps to the sentinel), `mov.b128`, then
-  `st.relaxed.s.global.b128`.
+  `st.relaxed.s.global.b128`. With `report=`, then `fence.proxy.async.global`.
 - `take(lam, id, at=(ptr, w), owns=())`, the load take: a loop of `ld.relaxed.s.global.v4.b32` into the four
   registers w until no element is 0x80000000.
 - `take(lam, id, at=(src, dst, nbytes), owns=())`, the copy take: a loop in which lane 0 executes
   `mbarrier.arrive.expect_tx` of nbytes and `cp.async.bulk.relaxed.gpu.shared::cta.global.mbarrier::complete_tx::bytes.mbarrier::report::validity::per_16bytes::80000000.b128`,
   the warp waits for the primary phase and reads its report with `mbarrier.test_wait.parity.phase_type::primary`,
   and the loop repeats while the report is set. The phase bit is a register the link declares.
-- `init(lam, at=ptr)`: `st.global.v4.b32` of four sentinels, the reset. It publishes nothing.
+- `init(lam, at=ptr)`: `st.global.v4.b32` of four sentinels, the reset. With `report=`, then
+  `fence.proxy.async.global`. It publishes nothing.
 
 ### Hardware facts used
 
@@ -737,6 +738,8 @@ needs no flag. No permission travels (`owns=()`): a take orders only the record'
 - L3. A strong read that observes a strong write, and a write after the read in program order, are ordered after
   that write (PTX memory model: observation, then base causality order).
 - L4. Every write of a launch is visible to, and ordered before, the next launch on the same stream (K5).
+- L5. The bulk copy runs in the async proxy, the give and the init write through the generic proxy: "Accessing the
+  same memory location across multiple proxies needs a cross-proxy fence" (PTX 9.7.10.28.2).
 
 ### Claim
 
@@ -748,7 +751,8 @@ else is ordered by the take.
 1. *The values the take accepts were written by one give.* Between two resets the only writes to r are at most one
    give (L-excl, L-once). The give writes all 16 bytes in one access (L1), so a strong read sees either the reset's
    sentinels or the give's values. With the copy take each sampled element is a strong read of one 4-byte element of
-   that write, so no sampled sentinel means the give's write (L1, L2).
+   that write, so no sampled sentinel means the give's write (L1, L2). The writer's proxy fence after each generic
+   write lets the copy's async-proxy reads see it (L5, L-proxy).
 2. *The give is the one with the take's id.* The reset before the take is ordered before it (L-order), so the
    take reads it or a later write. The next reset is ordered after the take, so the take does not read it.
    The only other write in between is the segment's give (L-launch). Its id is the take's (L-id).
@@ -772,6 +776,8 @@ Liveness: the take returns only if the giver can run while it polls (L-progress)
   with an init launch, the model of the host's fill.
 - **L-id.** The give of the record a take accepts names the take's id.
 - **L-scope.** Gives and takes access records with strong operations at gpu scope or wider.
+- **L-proxy.** A write of this launch that a copy take reads (the init that starts its segment, the segment's give)
+  is followed by its writer's `fence.proxy.async` (global or whole).
 - **L-progress.** The giver can execute while the taker polls.
 
 ### What the checker verifies
@@ -784,6 +790,7 @@ Liveness: the take returns only if the giver can run while it polls (L-progress)
 | L-launch | trace | at launch end; the state a launch leaves (sentinel, or given with an id) is carried to the next launch of the sequence |
 | L-id | trace | at launch end, the take's id against its segment's give |
 | L-scope | yes | the accesses inside the link operation: one aligned record per lane, strong at gpu scope or wider |
+| L-proxy | trace | at launch end, each write a copy take reads; a write with no proxy fence of its lane after it in the link operation is an error (cross-proxy RAW) |
 | L-progress | partly | a load take whose give never comes is a reported deadlock; a copy take runs out of the loop budget (incomplete) |
 
 The check covers one rank. Another rank's gives come from a helper launch of the sequence that uses the same link.

@@ -17,17 +17,26 @@ pub(crate) enum Start {
     Given(i64),
 }
 
-/// A Lamport link operation in progress: `give` is the id of a give (its marker precedes its body).
+/// A Lamport link operation in progress: `give` is the id of a give (its marker precedes its body); each access is
+/// (lane, record, write, a generic-to-async proxy fence of the lane followed it).
 #[derive(Default)]
 pub(crate) struct LamportScope {
     pub(crate) give: Option<i64>,
-    pub(crate) accesses: Vec<(usize, PhysicalByteSpan, bool)>,
+    pub(crate) accesses: Vec<(usize, PhysicalByteSpan, bool, bool)>,
+}
+
+/// An event of a record: a give (`give: Some(id)`) or init, or a take.
+pub(crate) enum Event {
+    Write { give: Option<i64>, fenced: bool },
+    Take { id: i64, report: bool },
 }
 
 struct Write {
     /// The id of a give; `None`: an init.
     give: Option<i64>,
     event: WordEvent,
+    /// A proxy fence of the writer followed the generic write (a copy take reads it through the async proxy).
+    fenced: bool,
 }
 
 struct Take {
@@ -35,6 +44,8 @@ struct Take {
     /// The inits delivered before it: every one is ordered before it (L-order), every later one after it.
     segment: usize,
     event: WordEvent,
+    /// A validity-reporting copy: it reads through the async proxy.
+    report: bool,
 }
 
 #[derive(Default)]
@@ -113,7 +124,7 @@ impl LaunchState {
                 return Err(self.diagnostics.error(format!("a Lamport {what} accesses one record per lane")));
             };
             record(span).map_err(|e| self.diagnostics.error(e))?;
-            scope.lamport.accesses.push((lane, *span, write));
+            scope.lamport.accesses.push((lane, *span, write, false));
         }
         drop(slot);
         for access in batch.lanes() {
@@ -153,7 +164,7 @@ impl LaunchState {
                 let one = PhysicalByteSpan::new(span.allocation(), span.byte_offset() + k * RECORD, RECORD).expect("non-empty");
                 self.lamport_register(&one)?;
                 if let Some(scope) = self.scopes.slot(warp).as_mut() {
-                    scope.lamport.accesses.push((lane, one, false));
+                    scope.lamport.accesses.push((lane, one, false, false));
                 }
             }
         }
@@ -172,6 +183,20 @@ impl LaunchState {
         records.offsets.entry(span.allocation()).or_default().insert(span.byte_offset());
         self.lamport_any.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
+    }
+
+    /// A `fence.proxy.async` (whole or global window) of the warp: it follows the lanes' writes so far.
+    pub(crate) fn lamport_fence(&self, operation: &OperationContext, scope: ProxyAsyncFenceScope) {
+        if !matches!(scope, ProxyAsyncFenceScope::All | ProxyAsyncFenceScope::Global) {
+            return;
+        }
+        let warp = operation.id().global_warp_id();
+        let mask = operation.active_mask();
+        if let Some(scope) = self.scopes.slot(warp).as_mut().filter(|s| s.marker.contract() == Some(Contract::Lamport)) {
+            for access in scope.lamport.accesses.iter_mut().filter(|a| a.2 && mask.contains(a.0)) {
+                access.3 = true;
+            }
+        }
     }
 
     /// The give's marker: its body follows.
@@ -196,13 +221,18 @@ impl LaunchState {
         let what = if take { "take" } else if give.is_some() { "give" } else { "init" };
         // One event per lane and record; a copy issued by one lane is the take of every lane of the warp.
         let mut by_lane: BTreeMap<usize, BTreeSet<PhysicalByteSpan>> = BTreeMap::new();
-        for &(lane, span, write) in &scope.lamport.accesses {
+        let mut unfenced = BTreeSet::new();
+        for &(lane, span, write, fenced) in &scope.lamport.accesses {
             if write == take {
                 return Err(self.diagnostics.error(format!("a Lamport {what} by warp {warp} also {}", if write { "writes" } else { "reads" })));
             }
             by_lane.entry(lane).or_default().insert(span);
+            if !fenced {
+                unfenced.insert(lane);
+            }
         }
-        if marker.protocol() == Some(Protocol::Lamport { report: true }) && take {
+        let report = marker.protocol() == Some(Protocol::Lamport { report: true });
+        if report && take {
             let spans = by_lane.values().flatten().copied().collect::<BTreeSet<_>>();
             by_lane = mask.lanes().map(|lane| (lane, spans.clone())).collect();
         }
@@ -223,17 +253,23 @@ impl LaunchState {
                 intra: lock(&entry.instance).word_stamp(warp, lane),
             };
             for span in spans {
-                self.lamport_event(span, event, &entry, if take { None } else { Some(give) }, id)?;
+                let what = if take { Event::Take { id, report } } else { Event::Write { give, fenced: !unfenced.contains(&lane) } };
+                self.lamport_event(span, event, &entry, what)?;
             }
         }
         Ok(())
     }
 
-    /// `write`: `Some(Some(id))` a give, `Some(None)` an init, `None` a take (of `id`). L-order, checked by the event
+    /// L-order, checked by the event
     /// delivered second: a give and a take follow the last init; an init follows the last write, by happens-before
     /// or, after a give, through the takes of its segment (each observed the give and happens before the init), and
     /// follows every take of its segment. A take observes only writes delivered before it.
-    fn lamport_event(&self, span: PhysicalByteSpan, event: WordEvent, entry: &Entry, write: Option<Option<i64>>, id: i64) -> Result<(), CheckFailure> {
+    fn lamport_event(&self, span: PhysicalByteSpan, event: WordEvent, entry: &Entry, what: Event) -> Result<(), CheckFailure> {
+        // `write`: `Some(Some(id))` a give, `Some(None)` an init, `None` a take.
+        let (write, id, fenced, report) = match what {
+            Event::Write { give, fenced } => (Some(give), 0, fenced, false),
+            Event::Take { id, report } => (None, id, false, report),
+        };
         let mut records = guard(&self.lamport);
         let log = records.logs.entry(span).or_default();
         let lane = event.mask.first().unwrap_or(0);
@@ -271,9 +307,9 @@ impl LaunchState {
                     }
                     log.inits += 1;
                 }
-                log.writes.push(Write { give, event });
+                log.writes.push(Write { give, event, fenced });
             }
-            None => log.takes.push(Take { id, segment: log.inits, event }),
+            None => log.takes.push(Take { id, segment: log.inits, event, report }),
         }
         Ok(())
     }
@@ -286,11 +322,29 @@ impl LaunchState {
         for (span, log) in &records.logs {
             let mut state = self.lamport_start.get(span).copied().unwrap_or(Start::Unknown);
             // Segments: from the launch's start or an init to the next init.
+            // Each with the init that starts it in this launch.
             let mut segments: Vec<(Start, Vec<&Write>)> = vec![(state, Vec::new())];
+            let mut inits: Vec<Option<&Write>> = vec![None];
             for write in &log.writes {
                 match write.give {
                     Some(_) => segments.last_mut().expect("one").1.push(write),
-                    None => segments.push((Start::Sentinel, Vec::new())),
+                    None => {
+                        segments.push((Start::Sentinel, Vec::new()));
+                        inits.push(Some(write));
+                    }
+                }
+            }
+            // A copy take reads, through the async proxy, the init that starts its segment and the segment's give:
+            // each generic write of this launch needs its writer's proxy fence after it (PTX 9.7.10.28.2).
+            for take in log.takes.iter().filter(|t| t.report) {
+                let read = inits[take.segment].into_iter().chain(segments[take.segment].1.first().copied());
+                if let Some(write) = read.into_iter().find(|w| !w.fenced) {
+                    self.diagnostics.late_error(format!(
+                        "the copy take of Lamport record {span} by {} reads through the async proxy the {} by {}, a generic write with no proxy fence after it (cross-proxy RAW)",
+                        who(&take.event),
+                        if write.give.is_some() { "give" } else { "init" },
+                        who(&write.event)
+                    ));
                 }
             }
             for (start, gives) in &segments {

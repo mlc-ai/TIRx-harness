@@ -386,7 +386,8 @@ A Lamport record's bytes are accessed only inside the link's gives, takes and in
 lane accesses one aligned 16-byte record, strong at GPU scope or wider except the init (L-scope); a copy issued in
 a take reads its records for the whole warp. Each event is checked when delivered against the record's earlier
 ones (L-order). At launch end each record's events split into segments at its inits, and each segment has at most
-one give (L-once), which every take of the segment accepts with its id (L-launch, L-id). What a record holds at
+one give (L-once), which every take of the segment accepts with its id (L-launch, L-id). The writes a copy take reads
+through the async proxy are followed by their writer's proxy fence (L-proxy). What a record holds at
 launch end is carried to the next launch of the sequence. The rules are in [impl-contracts.md](impl-contracts.md) §9.
 
 ## 4. Verdicts

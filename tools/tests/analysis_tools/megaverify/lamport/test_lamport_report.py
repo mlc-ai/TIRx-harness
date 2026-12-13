@@ -17,9 +17,10 @@ def reset(rec: txl.Tensor((RECORDS * 4,), txl.f32)):
             mk.init(lam, at=rec.ptr_to([txl.lane_id() * 4]))
 
 
-def _exchange(*, givers=RECORDS, reader_tile=False):
+def _exchange(*, givers=RECORDS, reader_tile=False, unfenced_give=False):
     """CTA 0's lanes give one record each; CTA 1's warp copies all of them into shared memory with a
-    validity-reporting copy, then stores them. ``givers < RECORDS``: a record nobody gives in this launch."""
+    validity-reporting copy, then stores them. ``givers < RECORDS``: a record nobody gives in this launch;
+    ``unfenced_give``: the gives through a load-take link, whose gives have no proxy fence."""
 
     @cuda_kernel(warps=1, grid=2, arch="sm_107a")
     def kernel(rec: txl.Tensor((RECORDS * 4,), txl.f32), out: txl.Tensor((RECORDS * 4,), txl.f32)):
@@ -35,10 +36,11 @@ def _exchange(*, givers=RECORDS, reader_tile=False):
         txl.cuda.cta_sync()
         launch = mk.link()
         lam = mk.link(mk.contracts.Lamport, scope="gpu", report=bar)
+        giving = mk.link(mk.contracts.Lamport, scope="gpu") if unfenced_give else lam
         with txl.if_((cta == 0) & (lane < givers)), txl.then_():
             with mk.task("send", lane):
                 values = tuple(txl.cast(lane * 4 + k, "float32") for k in range(4))
-                mk.give(lam, 0, at=(rec.ptr_to([lane * 4]), values), owns=())
+                mk.give(giving, 0, at=(rec.ptr_to([lane * 4]), values), owns=())
         with txl.if_(cta == 1), txl.then_():
             with mk.task("receive", 0):
                 mk.take(launch, 0, owns=W(buf[:]))
@@ -131,3 +133,10 @@ def test_lowering():
     assert "st.relaxed.gpu.global.b128" in source
     assert "report::validity::per_16bytes::80000000.b128" in source
     assert "phase_type::primary" in source
+    assert source.count("fence.proxy.async.global") >= 1
+
+
+def test_unfenced_give():
+    report = _run(_exchange(unfenced_give=True))
+    assert report["verdict"] == "error", report
+    assert any("(cross-proxy RAW)" in e for e in report["errors"]), report["errors"]

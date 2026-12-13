@@ -161,4 +161,5 @@ def test_lowering():
     source = cuda_source(_exchange(), "sm_100a")
     assert "st.relaxed.gpu.global.b128" in source
     assert "ld.relaxed.gpu.global.v4.b32" in source
+    assert "fence.proxy.async" not in source  # the load take reads through the generic proxy
     assert "add.rn.f32" in source

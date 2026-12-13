@@ -650,7 +650,8 @@ class Lamport(LinkContract):
 
     ``give(..., at=(ptr, (v0, v1, v2, v3)))`` stores the four values, each made
     canonical (-0.0 becomes +0.0), with one 128-bit store at ``scope``.
-    ``init(at=ptr)`` stores the sentinel. A take polls until no checked element
+    ``init(at=ptr)`` stores the sentinel. With ``report``, both are followed by
+    ``fence.proxy.async.global``. A take polls until no checked element
     is the sentinel: without ``report``, ``at=(ptr, w)`` loads one record into
     the four uint32 registers ``w``; with ``report`` (one ``layout::v1`` mbarrier
     per warp, initialized by the kernel), ``at=(ptr, dst, nbytes)`` copies
@@ -692,12 +693,20 @@ class Lamport(LinkContract):
         packed = txl.local_scalar("uint128")
         txl.ptx.mov.b128(packed, *bits)
         txl.ptx[f"st.relaxed.{self.scope}.global.b128"](ptr, packed)
+        self._proxy_fence()
 
     def init(self, *, at=None):
         if at is None or isinstance(at, tuple):
             raise ValueError("a Lamport init requires at=ptr")
         s = txl.uint32(LAMPORT_SENTINEL)
         txl.ptx.st.global_.v4.b32(at, s, s, s, s)
+        self._proxy_fence()
+
+    def _proxy_fence(self):
+        """A copy take reads the record through the async proxy: the generic write
+        needs a proxy fence (PTX 9.7.10.28.2)."""
+        if self.report is not None:
+            txl.ptx.fence.proxy.async_.global_()
 
     def _take(self, id, *, at=None):
         s = txl.uint32(LAMPORT_SENTINEL)
