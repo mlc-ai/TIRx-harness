@@ -199,7 +199,7 @@ class FlashNextArSum(Example):
         for slot in _SLOTS:
             kernels += [_peers(tokens, True, previous is not None), ar]
             previous = slot
-        return kernels
+        return [k.func for k in kernels]
 
     def checker_inputs(self, c):
         rank, tokens = c["rank"], c["tokens"]
