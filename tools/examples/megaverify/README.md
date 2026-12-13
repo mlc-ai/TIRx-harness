@@ -73,5 +73,7 @@ After `check`, `faults` and `report`, `git diff examples/records/` shows every v
 ## License
 
 The examples are part of TIRx Harness: see its [LICENSE](../../../LICENSE). A file ported from another project
-says so in its header, with the project's commit, copyright and license (its SPDX expression); the upstream license
-texts are in [licenses/](licenses/) and the upstream notices in [NOTICE](NOTICE).
+says so in its header, with the project's commit, copyright and license (its SPDX expression), as its original in
+TIRx-kernels does; the upstream license texts and notices are those of TIRx-kernels: its
+[LICENSE](https://github.com/mlc-ai/TIRx-kernels/blob/14c672dbbf038dcaee001e1777ae888cf7b78277/LICENSE), [licenses/](https://github.com/mlc-ai/TIRx-kernels/tree/14c672dbbf038dcaee001e1777ae888cf7b78277/licenses)
+and [NOTICE](https://github.com/mlc-ai/TIRx-kernels/blob/14c672dbbf038dcaee001e1777ae888cf7b78277/NOTICE).
