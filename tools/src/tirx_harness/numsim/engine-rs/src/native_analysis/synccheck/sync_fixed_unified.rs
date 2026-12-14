@@ -5155,6 +5155,89 @@ impl FixedSyncProgram {
     }
 }
 
+impl FixedSyncProgram {
+    fn persistent_ready_mbarrier_wait(
+        &self,
+        state: &FixedSyncState,
+        enabled: &[FixedSyncTransition],
+    ) -> Option<FixedSyncTransition> {
+        enabled.iter().find_map(|transition| {
+            let FixedSyncTransition::Issue(id) = transition else {
+                return None;
+            };
+            let barriers = match &self.commands[id.get()].kind {
+                FixedSyncCommandKind::MbarrierWait {
+                    barrier_id,
+                    conditional: false,
+                    ..
+                } => vec![*barrier_id],
+                FixedSyncCommandKind::MbarrierWaitBatch {
+                    waits,
+                    conditional: false,
+                } => waits.iter().map(|wait| wait.0).collect(),
+                _ => return None,
+            };
+            if barriers
+                .iter()
+                .any(|barrier| self.conditional_mbarrier_completions.contains_key(barrier))
+                || state
+                    .pending_completions
+                    .values()
+                    .any(|completion| barriers.contains(&completion.barrier_id))
+            {
+                return None;
+            }
+            // Inspect every remaining instruction, including those that need
+            // several completions to become enabled. A ready wait is persistent
+            // only while its targets cannot be changed by an intervening step.
+            let conflicts = self.commands.iter().enumerate().any(|(index, command)| {
+                if self.command_completed(state, FixedSyncCommandId(index)) {
+                    return false;
+                }
+                match &command.kind {
+                    FixedSyncCommandKind::MbarrierInit { barrier_ids, .. }
+                    | FixedSyncCommandKind::MbarrierInitFence { barrier_ids }
+                    | FixedSyncCommandKind::MbarrierInvalidate { barrier_ids } => {
+                        barrier_ids.iter().any(|barrier| barriers.contains(barrier))
+                    }
+                    FixedSyncCommandKind::MbarrierArrive { arrivals } => {
+                        arrivals.iter().any(|arrival| barriers.contains(&arrival.0))
+                    }
+                    FixedSyncCommandKind::MbarrierExpectTx { expectations } => expectations
+                        .iter()
+                        .any(|expectation| barriers.contains(&expectation.0)),
+                    FixedSyncCommandKind::MbarrierCompletionIssue { completions } => completions
+                        .iter()
+                        .any(|completion| barriers.contains(&completion.barrier_id)),
+                    FixedSyncCommandKind::MbarrierWait {
+                        barrier_id,
+                        conditional,
+                        ..
+                    } => *conditional && barriers.contains(barrier_id),
+                    FixedSyncCommandKind::MbarrierWaitBatch { waits, conditional } => {
+                        *conditional && waits.iter().any(|wait| barriers.contains(&wait.0))
+                    }
+                    FixedSyncCommandKind::NamedBarrierArrive { .. }
+                    | FixedSyncCommandKind::NamedBarrierSync { .. }
+                    | FixedSyncCommandKind::ClusterBarrierArrive { .. }
+                    | FixedSyncCommandKind::ClusterBarrierWait { .. }
+                    | FixedSyncCommandKind::Setmax { .. }
+                    | FixedSyncCommandKind::TcgenLifecycle(_) => false,
+                }
+            });
+            if conflicts {
+                return None;
+            }
+            // Reject registrations and partially ready batches. With immutable
+            // target phases, consuming a completion is idempotent; the command's
+            // own successors cannot precede it and unrelated work commutes.
+            let next = self.step(state, transition).ok()?;
+            self.command_completed(&next, *id)
+                .then(|| transition.clone())
+        })
+    }
+}
+
 impl SyncTransitionSystem for FixedSyncProgram {
     type State = FixedSyncState;
     type Transition = FixedSyncTransition;
@@ -5335,73 +5418,76 @@ impl SyncTransitionSystem for FixedSyncProgram {
         // generation. If no future instruction can mutate that barrier, it can
         // move ahead of unrelated work and matching consuming waits. It does not
         // impose an order on that work or combine the wait's barrier targets.
-        enabled.iter().find_map(|transition| {
-            let FixedSyncTransition::Complete(id) = transition else {
-                return None;
-            };
-            let completion = state.pending_completions.get(id)?;
-            let barrier = completion.barrier_id;
-            if self.conditional_mbarrier_completions.contains_key(&barrier)
-                || state.pending_completions.values().any(|other| {
-                    other.barrier_id == barrier
-                        && (!matches!(
-                            other.kind,
-                            FixedSyncMbarrierCompletionKind::Transaction { .. }
-                        ) || other.generation != completion.generation)
-                })
-            {
-                return None;
-            }
-            let phase = completion.generation & 1;
-            let conflicts = self.commands.iter().enumerate().any(|(index, command)| {
-                if self.command_completed(state, FixedSyncCommandId(index)) {
-                    return false;
+        enabled
+            .iter()
+            .find_map(|transition| {
+                let FixedSyncTransition::Complete(id) = transition else {
+                    return None;
+                };
+                let completion = state.pending_completions.get(id)?;
+                let barrier = completion.barrier_id;
+                if self.conditional_mbarrier_completions.contains_key(&barrier)
+                    || state.pending_completions.values().any(|other| {
+                        other.barrier_id == barrier
+                            && (!matches!(
+                                other.kind,
+                                FixedSyncMbarrierCompletionKind::Transaction { .. }
+                            ) || other.generation != completion.generation)
+                    })
+                {
+                    return None;
                 }
-                match &command.kind {
-                    FixedSyncCommandKind::MbarrierInit { barrier_ids, .. }
-                    | FixedSyncCommandKind::MbarrierInitFence { barrier_ids }
-                    | FixedSyncCommandKind::MbarrierInvalidate { barrier_ids } => {
-                        barrier_ids.contains(&barrier)
+                let phase = completion.generation & 1;
+                let conflicts = self.commands.iter().enumerate().any(|(index, command)| {
+                    if self.command_completed(state, FixedSyncCommandId(index)) {
+                        return false;
                     }
-                    FixedSyncCommandKind::MbarrierArrive { arrivals } => {
-                        arrivals.iter().any(|a| a.0 == barrier)
-                    }
-                    FixedSyncCommandKind::MbarrierExpectTx { expectations } => {
-                        expectations.iter().any(|e| e.0 == barrier)
-                    }
-                    FixedSyncCommandKind::MbarrierCompletionIssue { completions } => {
-                        completions.iter().any(|c| c.barrier_id == barrier)
-                    }
-                    FixedSyncCommandKind::MbarrierWait {
-                        barrier_id,
-                        requested_phase,
-                        conditional,
-                    } => {
-                        *barrier_id == barrier
-                            && (*conditional
-                                || *requested_phase != phase
-                                || command
-                                    .canonical_generation
-                                    .is_some_and(|g| g != completion.generation))
-                    }
-                    FixedSyncCommandKind::MbarrierWaitBatch { waits, conditional } => {
-                        waits.iter().any(|&(b, p, generation)| {
-                            b == barrier
+                    match &command.kind {
+                        FixedSyncCommandKind::MbarrierInit { barrier_ids, .. }
+                        | FixedSyncCommandKind::MbarrierInitFence { barrier_ids }
+                        | FixedSyncCommandKind::MbarrierInvalidate { barrier_ids } => {
+                            barrier_ids.contains(&barrier)
+                        }
+                        FixedSyncCommandKind::MbarrierArrive { arrivals } => {
+                            arrivals.iter().any(|a| a.0 == barrier)
+                        }
+                        FixedSyncCommandKind::MbarrierExpectTx { expectations } => {
+                            expectations.iter().any(|e| e.0 == barrier)
+                        }
+                        FixedSyncCommandKind::MbarrierCompletionIssue { completions } => {
+                            completions.iter().any(|c| c.barrier_id == barrier)
+                        }
+                        FixedSyncCommandKind::MbarrierWait {
+                            barrier_id,
+                            requested_phase,
+                            conditional,
+                        } => {
+                            *barrier_id == barrier
                                 && (*conditional
-                                    || p != phase
-                                    || generation.is_some_and(|g| g != completion.generation))
-                        })
+                                    || *requested_phase != phase
+                                    || command
+                                        .canonical_generation
+                                        .is_some_and(|g| g != completion.generation))
+                        }
+                        FixedSyncCommandKind::MbarrierWaitBatch { waits, conditional } => {
+                            waits.iter().any(|&(b, p, generation)| {
+                                b == barrier
+                                    && (*conditional
+                                        || p != phase
+                                        || generation.is_some_and(|g| g != completion.generation))
+                            })
+                        }
+                        FixedSyncCommandKind::NamedBarrierArrive { .. }
+                        | FixedSyncCommandKind::NamedBarrierSync { .. }
+                        | FixedSyncCommandKind::ClusterBarrierArrive { .. }
+                        | FixedSyncCommandKind::ClusterBarrierWait { .. }
+                        | FixedSyncCommandKind::Setmax { .. }
+                        | FixedSyncCommandKind::TcgenLifecycle(_) => false,
                     }
-                    FixedSyncCommandKind::NamedBarrierArrive { .. }
-                    | FixedSyncCommandKind::NamedBarrierSync { .. }
-                    | FixedSyncCommandKind::ClusterBarrierArrive { .. }
-                    | FixedSyncCommandKind::ClusterBarrierWait { .. }
-                    | FixedSyncCommandKind::Setmax { .. }
-                    | FixedSyncCommandKind::TcgenLifecycle(_) => false,
-                }
-            });
-            (!conflicts && self.step(state, transition).is_ok()).then(|| transition.clone())
-        })
+                });
+                (!conflicts && self.step(state, transition).is_ok()).then(|| transition.clone())
+            })
+            .or_else(|| self.persistent_ready_mbarrier_wait(state, enabled))
     }
 
     fn strong_diamond(
@@ -6549,6 +6635,138 @@ mod tests {
         assert!(result.proves_clean());
     }
 
+    #[test]
+    fn joint_completions_preserve_phase_reuse_deadlock_in_every_search_mode() {
+        let first = PhysicalBarrierId::new(2, 0, 0);
+        let second = PhysicalBarrierId::new(2, 8, 0);
+        let mut kinds = vec![
+            FixedSyncCommandKind::MbarrierInit {
+                barrier_ids: Box::new([first, second]),
+                expected_arrivals: 1,
+            },
+            FixedSyncCommandKind::MbarrierInitFence {
+                barrier_ids: Box::new([first, second]),
+            },
+            FixedSyncCommandKind::MbarrierArrive {
+                arrivals: Box::new([(second, 1, None, false)]),
+            },
+            FixedSyncCommandKind::MbarrierWait {
+                barrier_id: second,
+                requested_phase: 0,
+                conditional: false,
+            },
+            FixedSyncCommandKind::MbarrierArrive {
+                arrivals: Box::new([(first, 1, Some(32), false)]),
+            },
+        ];
+        for _ in 0..2 {
+            kinds.push(FixedSyncCommandKind::MbarrierCompletionIssue {
+                completions: Box::new([FixedSyncMbarrierCompletion {
+                    barrier_id: first,
+                    kind: FixedSyncMbarrierCompletionKind::Transaction { transactions: 16 },
+                }]),
+            });
+        }
+        kinds.extend([
+            FixedSyncCommandKind::MbarrierWait {
+                barrier_id: first,
+                requested_phase: 0,
+                conditional: false,
+            },
+            FixedSyncCommandKind::MbarrierArrive {
+                arrivals: Box::new([(first, 1, None, false)]),
+            },
+            FixedSyncCommandKind::MbarrierWait {
+                barrier_id: first,
+                requested_phase: 1,
+                conditional: false,
+            },
+            FixedSyncCommandKind::MbarrierWaitBatch {
+                waits: Box::new([(first, 0, Some(0)), (second, 0, Some(0))]),
+                conditional: false,
+            },
+        ]);
+        let commands = kinds
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| {
+                let warp_id = usize::from(index == 10);
+                let sequence = if warp_id == 0 { index as u64 } else { 0 };
+                command(operation(warp_id, sequence), [warp_id], kind)
+            })
+            .collect();
+        let mut model = direct_program(
+            commands,
+            [(0, (0..10).collect()), (1, vec![10])],
+            BTreeMap::new(),
+            BTreeMap::new(),
+        );
+        for index in 0..10 {
+            model.causal_predecessors[index] = (0..index)
+                .map(FixedSyncCommandId)
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
+        }
+        // The captured consumer wait follows both copy issues, but is unordered
+        // with producer waiting and phase reuse.
+        model.causal_predecessors[10] = (0..=6)
+            .map(FixedSyncCommandId)
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+
+        let replay_deadlock = |witness: &[FixedSyncTransition]| {
+            let mut state = model.initial_state();
+            for transition in witness {
+                assert!(model.enabled_transitions(&state).contains(transition));
+                state = model.step(&state, transition).unwrap();
+            }
+            assert!(!model.is_complete(&state));
+            assert!(model.enabled_transitions(&state).is_empty());
+            assert!(state.pending_completions.is_empty());
+            assert_eq!(state.blocked_warps.get(&1), Some(&FixedSyncCommandId(10)));
+        };
+        // Both completions release the producer. Reusing the barrier before
+        // the consumer waits makes parity 0 refer to an incomplete generation.
+        let mut witness = (0..=7)
+            .map(|index| FixedSyncTransition::Issue(FixedSyncCommandId(index)))
+            .collect::<Vec<_>>();
+        witness.extend((5..=6).map(|index| {
+            FixedSyncTransition::Complete(FixedSyncCompletionId {
+                issuer: model.commands[index].witness.clone(),
+                ordinal: 0,
+            })
+        }));
+        witness.extend((8..=10).map(|index| FixedSyncTransition::Issue(FixedSyncCommandId(index))));
+        replay_deadlock(&witness);
+
+        for (canonical, sleep) in [(false, false), (true, false), (false, true), (true, true)] {
+            let result = explore_sync_states(
+                &model,
+                SyncStateSearchLimits::default(),
+                SyncStateSearchOptions {
+                    stop_on_first_failure: false,
+                    reduce_all_strong_diamonds: canonical,
+                    reduce_sleep_sets: sleep,
+                },
+            );
+            assert_eq!(
+                result.termination(),
+                &crate::SyncStateSearchTermination::Exhausted
+            );
+            assert_eq!(result.complete_states(), 1);
+            assert!(
+                !result.failures().is_empty(),
+                "canonical={canonical} sleep={sleep}"
+            );
+            for failure in result.failures() {
+                let SyncStateFailure::Deadlock { witness, .. } = failure else {
+                    panic!("unexpected protocol error: {failure:?}");
+                };
+                replay_deadlock(witness);
+            }
+        }
+    }
+
     fn independent_mbarrier_program(count: usize) -> FixedSyncProgram {
         let barriers = (0..count)
             .map(|lane| PhysicalBarrierId::new(2, lane * 8, 0))
@@ -6672,6 +6890,178 @@ mod tests {
             assert!(model
                 .persistent_transition(&state, &model.enabled_transitions(&state))
                 .is_none());
+        }
+    }
+
+    fn wait_batch_with_future_reuse(completed: usize, reuse: Option<usize>) -> FixedSyncProgram {
+        let barriers = [
+            PhysicalBarrierId::new(2, 0, 0),
+            PhysicalBarrierId::new(2, 8, 0),
+        ];
+        let mut kinds = vec![
+            FixedSyncCommandKind::MbarrierInit {
+                barrier_ids: Box::new(barriers),
+                expected_arrivals: 1,
+            },
+            FixedSyncCommandKind::MbarrierInitFence {
+                barrier_ids: Box::new(barriers),
+            },
+            FixedSyncCommandKind::MbarrierArrive {
+                arrivals: barriers[..completed]
+                    .iter()
+                    .map(|&barrier| (barrier, 1, None, false))
+                    .collect(),
+            },
+            FixedSyncCommandKind::MbarrierWaitBatch {
+                waits: barriers.iter().map(|&barrier| (barrier, 0, None)).collect(),
+                conditional: false,
+            },
+            FixedSyncCommandKind::MbarrierInit {
+                barrier_ids: Box::new([PhysicalBarrierId::new(2, 16, 0)]),
+                expected_arrivals: 1,
+            },
+        ];
+        if let Some(index) = reuse {
+            kinds.extend([
+                FixedSyncCommandKind::MbarrierArrive {
+                    arrivals: Box::new([(barriers[index], 1, None, false)]),
+                },
+                FixedSyncCommandKind::MbarrierWait {
+                    barrier_id: barriers[index],
+                    requested_phase: 1,
+                    conditional: false,
+                },
+            ]);
+        }
+        let other_warp = (4..kinds.len()).collect();
+        let commands = kinds
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| {
+                let warp_id = usize::from(index >= 4);
+                let sequence = if warp_id == 0 { index } else { index - 4 };
+                command(operation(warp_id, sequence as u64), [warp_id], kind)
+            })
+            .collect();
+        let mut model = direct_program(
+            commands,
+            [(0, vec![0, 1, 2, 3]), (1, other_warp)],
+            BTreeMap::new(),
+            BTreeMap::new(),
+        );
+        model.causal_predecessors[4] = Box::new([FixedSyncCommandId(2)]);
+        model
+    }
+
+    #[test]
+    fn ready_wait_batch_preserves_future_reuse_errors_for_every_target() {
+        for target in 0..2 {
+            let model = wait_batch_with_future_reuse(2, Some(target));
+            let issue = |index| FixedSyncTransition::Issue(FixedSyncCommandId(index));
+            let mut ready = model.initial_state();
+            for index in 0..3 {
+                ready = model.step(&ready, &issue(index)).unwrap();
+            }
+            let enabled = model.enabled_transitions(&ready);
+            assert!(enabled.contains(&issue(3)));
+            assert!(enabled.contains(&issue(4)));
+            assert!(!enabled.contains(&issue(5)));
+            assert!(model.persistent_transition(&ready, &enabled).is_none());
+
+            // An unrelated instruction hides the next arrival from the current
+            // enabled set. Taking that arrival before the batch consumes its
+            // target's completion is erroneous for either batch target.
+            let before_reuse = model.step(&ready, &issue(4)).unwrap();
+            let expected_error = model.step(&before_reuse, &issue(5)).unwrap_err();
+            assert!(expected_error
+                .to_string()
+                .contains("before generation 0 was consumed"));
+            let mut consumed = ready;
+            for index in 3..7 {
+                consumed = model.step(&consumed, &issue(index)).unwrap();
+            }
+            consumed = model
+                .step(&consumed, &FixedSyncTransition::ValidateExit)
+                .unwrap();
+            assert!(model.is_complete(&consumed));
+
+            for (canonical, sleep) in [(false, false), (true, false), (false, true), (true, true)] {
+                let result = explore_sync_states(
+                    &model,
+                    SyncStateSearchLimits::default(),
+                    SyncStateSearchOptions {
+                        stop_on_first_failure: false,
+                        reduce_all_strong_diamonds: canonical,
+                        reduce_sleep_sets: sleep,
+                    },
+                );
+                assert_eq!(
+                    result.termination(),
+                    &crate::SyncStateSearchTermination::Exhausted
+                );
+                assert_eq!(result.complete_states(), 1);
+                assert!(
+                    !result.failures().is_empty(),
+                    "target={target} canonical={canonical} sleep={sleep}"
+                );
+                for failure in result.failures() {
+                    let SyncStateFailure::Error { error, .. } = failure else {
+                        panic!("unexpected failure: {failure:?}");
+                    };
+                    assert_eq!(error, &expected_error);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn partially_ready_wait_batch_is_not_persistent() {
+        let model = wait_batch_with_future_reuse(1, None);
+        let issue = |index| FixedSyncTransition::Issue(FixedSyncCommandId(index));
+        let mut ready = model.initial_state();
+        for index in 0..3 {
+            ready = model.step(&ready, &issue(index)).unwrap();
+        }
+        assert!(ready.pending_completions.is_empty());
+        let blocked = model.step(&ready, &issue(3)).unwrap();
+        assert_eq!(blocked.blocked_warps.get(&0), Some(&FixedSyncCommandId(3)));
+        assert!(!model.command_completed(&blocked, FixedSyncCommandId(3)));
+        assert!(model
+            .persistent_transition(&ready, &model.enabled_transitions(&ready))
+            .is_none());
+
+        for (canonical, sleep) in [(false, false), (true, false), (false, true), (true, true)] {
+            let result = explore_sync_states(
+                &model,
+                SyncStateSearchLimits::default(),
+                SyncStateSearchOptions {
+                    stop_on_first_failure: false,
+                    reduce_all_strong_diamonds: canonical,
+                    reduce_sleep_sets: sleep,
+                },
+            );
+            assert_eq!(
+                result.termination(),
+                &crate::SyncStateSearchTermination::Exhausted
+            );
+            assert_eq!(result.complete_states(), 0);
+            assert!(
+                !result.failures().is_empty(),
+                "canonical={canonical} sleep={sleep}"
+            );
+            for failure in result.failures() {
+                let SyncStateFailure::Deadlock { witness, .. } = failure else {
+                    panic!("unexpected protocol error: {failure:?}");
+                };
+                let mut state = model.initial_state();
+                for transition in witness.iter() {
+                    assert!(model.enabled_transitions(&state).contains(transition));
+                    state = model.step(&state, transition).unwrap();
+                }
+                assert!(model.enabled_transitions(&state).is_empty());
+                assert!(!model.is_complete(&state));
+                assert_eq!(state.blocked_warps.get(&0), Some(&FixedSyncCommandId(3)));
+            }
         }
     }
 

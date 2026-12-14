@@ -48,7 +48,10 @@ pub trait SyncTransitionSystem {
     /// A strong diamond guarantees that either transition can execute first,
     /// neither first step changes checker-visible successor exposure, and the
     /// two orders reach the same semantic state. Returning true is a proof
-    /// obligation of the concrete protocol model.
+    /// obligation of the concrete protocol model. This state-local property
+    /// alone does not justify choosing a canonical branch: several transitions
+    /// can jointly expose a future conflict. Use [`Self::persistent_transition`]
+    /// for that stronger proof.
     fn strong_diamond(
         &self,
         _state: &Self::State,
@@ -109,6 +112,8 @@ impl Default for SyncStateSearchLimits {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SyncStateSearchOptions {
     pub stop_on_first_failure: bool,
+    /// Enable canonical pruning proved by `persistent_transition`. The name is
+    /// retained for compatibility; pairwise strong diamonds are insufficient.
     pub reduce_all_strong_diamonds: bool,
     pub reduce_sleep_sets: bool,
 }
@@ -154,6 +159,8 @@ impl<T, E, D> SyncStateSearchResult<T, E, D> {
         self.explored_transitions
     }
 
+    /// Canonical branches removed by a persistent-transition proof. The method
+    /// name is retained for compatibility with existing reports.
     pub const fn strong_diamond_pruned_transitions(&self) -> usize {
         self.strong_diamond_pruned_transitions
     }
@@ -287,18 +294,18 @@ where
             continue;
         }
 
-        if options.reduce_all_strong_diamonds
-            && enabled.len() > 1
-            && enabled.iter().enumerate().all(|(left_index, left)| {
-                enabled
-                    .iter()
-                    .skip(left_index + 1)
-                    .all(|right| model.strong_diamond(&nodes[state_id].state, left, right))
-            })
-        {
-            strong_diamond_pruned_transitions =
-                strong_diamond_pruned_transitions.saturating_add(enabled.len().saturating_sub(1));
-            enabled.truncate(1);
+        if options.reduce_all_strong_diamonds && enabled.len() > 1 {
+            if let Some(transition) = model.persistent_transition(&nodes[state_id].state, &enabled)
+            {
+                assert!(
+                    enabled.binary_search(&transition).is_ok(),
+                    "persistent transition must be enabled"
+                );
+                strong_diamond_pruned_transitions =
+                    strong_diamond_pruned_transitions.saturating_add(enabled.len() - 1);
+                enabled.clear();
+                enabled.push(transition);
+            }
         }
 
         for transition in enabled.into_iter().rev() {
@@ -498,38 +505,20 @@ where
 
         let mut branch_sleep = nodes[state_id].sleep.clone();
         branch_sleep.retain(|transition| enabled.binary_search(transition).is_ok());
-        let active_transition_count = enabled
-            .iter()
-            .filter(|transition| !branch_sleep.contains(*transition))
-            .count();
         // Do not combine a new persistent-set proof with inherited sleeping
         // prefixes. Their existing state-local commutation rules remain intact.
-        let persistent = (options.reduce_all_strong_diamonds && branch_sleep.is_empty())
-            .then(|| model.persistent_transition(&nodes[state_id].state, &enabled))
-            .flatten()
-            .map(|transition| {
-                enabled
-                    .binary_search(&transition)
-                    .expect("persistent transition must be enabled")
-            });
-        let strong_diamond_canonical = (options.reduce_all_strong_diamonds
-            && persistent.is_none()
-            && active_transition_count > 1
-            && enabled.iter().enumerate().all(|(left_index, left)| {
-                enabled
-                    .iter()
-                    .skip(left_index + 1)
-                    .all(|right| model.strong_diamond(&nodes[state_id].state, left, right))
-            }))
-        .then(|| {
-            enabled
-                .iter()
-                .position(|transition| !branch_sleep.contains(transition))
-                .expect("more than one active transition has a first transition")
-        });
-        if strong_diamond_canonical.is_some() {
-            strong_diamond_pruned_transitions = strong_diamond_pruned_transitions
-                .saturating_add(active_transition_count.saturating_sub(1));
+        let persistent =
+            (options.reduce_all_strong_diamonds && branch_sleep.is_empty() && enabled.len() > 1)
+                .then(|| model.persistent_transition(&nodes[state_id].state, &enabled))
+                .flatten()
+                .map(|transition| {
+                    enabled
+                        .binary_search(&transition)
+                        .expect("persistent transition must be enabled")
+                });
+        if persistent.is_some() {
+            strong_diamond_pruned_transitions =
+                strong_diamond_pruned_transitions.saturating_add(enabled.len() - 1);
         }
         // Cache each pure one-step successor once for this state. Pairwise
         // commutation checks can then reuse both first steps instead of
@@ -541,11 +530,6 @@ where
         let mut children = Vec::new();
         for (transition_index, transition) in enabled.iter().enumerate() {
             if persistent.is_some_and(|index| index != transition_index) {
-                continue;
-            }
-            if strong_diamond_canonical
-                .is_some_and(|canonical_index| transition_index != canonical_index)
-            {
                 continue;
             }
             if branch_sleep.contains(transition) {
@@ -619,9 +603,7 @@ where
                     }
                 }
             }
-            if strong_diamond_canonical.is_none() {
-                branch_sleep.insert(transition.clone());
-            }
+            branch_sleep.insert(transition.clone());
         }
         for child in children.into_iter().rev() {
             stack.push(SearchFrame { state_id: child });
@@ -712,6 +694,16 @@ mod tests {
             "counter deadlock"
         }
 
+        fn persistent_transition(
+            &self,
+            _state: &Self::State,
+            enabled: &[Self::Transition],
+        ) -> Option<Self::Transition> {
+            // Both one-shot operations commute with every remaining operation;
+            // neither can expose a successor or fail.
+            enabled.first().copied()
+        }
+
         fn strong_diamond(
             &self,
             _state: &Self::State,
@@ -736,7 +728,7 @@ mod tests {
     }
 
     #[test]
-    fn optional_strong_diamond_reduction_chooses_one_canonical_branch() {
+    fn persistent_reduction_chooses_one_canonical_branch() {
         let result = explore_sync_states(
             &CounterModel,
             SyncStateSearchLimits::default(),
@@ -751,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn optional_strong_diamond_reduction_composes_with_sleep_sets() {
+    fn persistent_reduction_composes_with_sleep_sets() {
         let result = explore_sync_states(
             &CounterModel,
             SyncStateSearchLimits::default(),
@@ -765,6 +757,158 @@ mod tests {
         assert_eq!(result.visited_states(), 3);
         assert_eq!(result.explored_transitions(), 2);
         assert_eq!(result.strong_diamond_pruned_transitions(), 1);
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+    struct JointCompletionState {
+        waited: bool,
+        x: bool,
+        y: bool,
+        reused: bool,
+        missed: bool,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum JointCompletionTransition {
+        Wait,
+        X,
+        Y,
+        Reuse,
+    }
+
+    struct JointCompletionModel;
+
+    impl SyncTransitionSystem for JointCompletionModel {
+        type State = JointCompletionState;
+        type Transition = JointCompletionTransition;
+        type Error = &'static str;
+        type Deadlock = &'static str;
+
+        fn initial_state(&self) -> Self::State {
+            JointCompletionState::default()
+        }
+
+        fn enabled_transitions(&self, state: &Self::State) -> Vec<Self::Transition> {
+            let mut enabled = Vec::new();
+            if !state.waited {
+                enabled.push(JointCompletionTransition::Wait);
+            }
+            if !state.x {
+                enabled.push(JointCompletionTransition::X);
+            }
+            if !state.y {
+                enabled.push(JointCompletionTransition::Y);
+            }
+            if state.x && state.y && !state.reused {
+                enabled.push(JointCompletionTransition::Reuse);
+            }
+            enabled
+        }
+
+        fn step(
+            &self,
+            state: &Self::State,
+            transition: &Self::Transition,
+        ) -> Result<Self::State, Self::Error> {
+            if !self.enabled_transitions(state).contains(transition) {
+                return Err("disabled transition");
+            }
+            let mut next = *state;
+            match transition {
+                JointCompletionTransition::Wait => {
+                    next.waited = true;
+                    next.missed = state.reused;
+                }
+                JointCompletionTransition::X => next.x = true,
+                JointCompletionTransition::Y => next.y = true,
+                JointCompletionTransition::Reuse => next.reused = true,
+            }
+            Ok(next)
+        }
+
+        fn is_complete(&self, state: &Self::State) -> bool {
+            state.waited && state.x && state.y && state.reused && !state.missed
+        }
+
+        fn describe_deadlock(&self, state: &Self::State) -> Self::Deadlock {
+            assert!(state.missed);
+            "wait missed the completed phase"
+        }
+
+        fn strong_diamond(
+            &self,
+            state: &Self::State,
+            left: &Self::Transition,
+            right: &Self::Transition,
+        ) -> bool {
+            if left == right {
+                return false;
+            }
+            let (Ok(after_left), Ok(after_right)) =
+                (self.step(state, left), self.step(state, right))
+            else {
+                return false;
+            };
+            let enabled = self.enabled_transitions(state);
+            self.enabled_transitions(&after_left)
+                == enabled
+                    .iter()
+                    .copied()
+                    .filter(|t| t != left)
+                    .collect::<Vec<_>>()
+                && self.enabled_transitions(&after_right)
+                    == enabled
+                        .iter()
+                        .copied()
+                        .filter(|t| t != right)
+                        .collect::<Vec<_>>()
+                && self.step(&after_left, right) == self.step(&after_right, left)
+        }
+    }
+
+    #[test]
+    fn joint_completions_preserve_deadlocks_in_all_reduction_modes() {
+        let model = JointCompletionModel;
+        let initial = model.initial_state();
+        let enabled = model.enabled_transitions(&initial);
+        // Neither completion alone exposes reuse. Pairwise local diamonds
+        // cannot justify moving the wait before their joint continuation.
+        for (index, left) in enabled.iter().enumerate() {
+            for right in enabled.iter().skip(index + 1) {
+                assert!(model.strong_diamond(&initial, left, right));
+            }
+        }
+        for canonical in [false, true] {
+            for sleep in [false, true] {
+                let result = explore_sync_states(
+                    &model,
+                    SyncStateSearchLimits::default(),
+                    SyncStateSearchOptions {
+                        reduce_all_strong_diamonds: canonical,
+                        reduce_sleep_sets: sleep,
+                        ..SyncStateSearchOptions::default()
+                    },
+                );
+                assert_eq!(result.termination(), &SyncStateSearchTermination::Exhausted);
+                assert!(
+                    !result.proves_clean(),
+                    "canonical={canonical}, sleep={sleep}"
+                );
+                assert_eq!(result.complete_states(), 1);
+                assert_eq!(result.failures().len(), 1);
+                let SyncStateFailure::Deadlock { witness, .. } = &result.failures()[0] else {
+                    panic!("expected a deadlock witness");
+                };
+                let mut state = model.initial_state();
+                for transition in witness.iter() {
+                    assert!(model.enabled_transitions(&state).contains(transition));
+                    state = model.step(&state, transition).unwrap();
+                }
+                assert!(state.missed);
+                assert!(!model.is_complete(&state));
+                assert!(model.enabled_transitions(&state).is_empty());
+            }
+        }
     }
 
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -838,6 +982,21 @@ mod tests {
             "inherited-sleep deadlock"
         }
 
+        fn persistent_transition(
+            &self,
+            state: &Self::State,
+            enabled: &[Self::Transition],
+        ) -> Option<Self::Transition> {
+            if !state.revealed {
+                return None;
+            }
+            // In this search, revealing before Independent inherits it asleep.
+            // The explorer must not request a new proof in that context.
+            assert!(state.independent);
+            // Only the independent terminal Left and Right operations remain.
+            enabled.first().copied()
+        }
+
         fn strong_diamond(
             &self,
             state: &Self::State,
@@ -858,7 +1017,7 @@ mod tests {
     }
 
     #[test]
-    fn strong_diamond_counts_only_active_transitions_in_inherited_sleep_context() {
+    fn persistent_reduction_does_not_run_with_inherited_sleep() {
         let sleep_only = explore_sync_states(
             &InheritedSleepModel,
             SyncStateSearchLimits::default(),
@@ -880,7 +1039,7 @@ mod tests {
             },
         );
         assert!(composed.proves_clean());
-        assert_eq!(composed.strong_diamond_pruned_transitions(), 2);
+        assert!(composed.strong_diamond_pruned_transitions() > 0);
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
