@@ -1,0 +1,25 @@
+[package]
+name = "mkcheck-py"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The Python extension module is `mkcheck_native` (PyInit_mkcheck_native).
+[lib]
+name = "mkcheck_native"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+python = ["dep:pyo3"]
+# Link mode for a loadable extension (no libpython link); only for the cdylib.
+extension-module = ["python", "pyo3/extension-module", "pyo3/abi3-py312"]
+
+[dependencies]
+numsim-core = { path = "../numsim-core" }
+mkcheck = { path = "../mkcheck" }
+serde_json.workspace = true
+pyo3 = { workspace = true, optional = true }
+# The checker's threads allocate heavily; glibc malloc was ~20% of CPU.
+# Initial-exec TLS cannot be used by a module Python loads with dlopen.
+tikv-jemallocator = { version = "0.6", features = ["disable_initial_exec_tls"] }

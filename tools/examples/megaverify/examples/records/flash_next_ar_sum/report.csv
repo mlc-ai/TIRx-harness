@@ -1,0 +1,19 @@
+mode,item,checker,result,expected,seconds,ratio,noise,ours_us,original_us,note
+check,r1-t64,mk,clean,,13.07,,,,,
+faults,no_restore@r0-t1,mk,error,error,,,,,,
+faults,restore_before_take@r0-t1,mk,error,error,,,,,,
+faults,no_restore@r2-t1,mk,error,error,,,,,,
+faults,restore_before_take@r2-t1,mk,error,error,,,,,,
+faults,no_restore@r2-t2,mk,error,error,,,,,,
+faults,restore_before_take@r2-t2,mk,error,error,,,,,,
+faults,take_own_record@r0-t1,mk,error,error,,,,,,
+faults,take_own_record@r2-t1,mk,error,error,,,,,,
+faults,take_own_record@r2-t2,mk,error,error,,,,,,
+faults,raw_give@r0-t1,mk,error,error,,,,,,
+faults,raw_give@r2-t2,mk,error,error,,,,,,
+faults,raw_give@r2-t1,mk,error,error,,,,,,
+cost,cost-r1-t4,,clean,,1.06,,,,,
+cost,cost-r1-t8,,clean,,2.23,,,,,
+cost,cost-r1-t16,,clean,,4.61,,,,,
+cost,tokens cost-r1-t4->cost-r1-t8,,,,,,,,,"MK 1.07; pieces alpha 1.00, intra_access alpha 1.00, intra_take alpha 1.00"
+cost,tokens cost-r1-t8->cost-r1-t16,,,,,,,,,"MK 1.05; pieces alpha 1.00, intra_access alpha 1.00, intra_take alpha 1.00"

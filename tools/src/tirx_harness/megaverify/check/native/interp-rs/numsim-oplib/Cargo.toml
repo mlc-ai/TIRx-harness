@@ -1,0 +1,19 @@
+[package]
+name = "numsim-oplib"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Engine-independent numerical and addressing kernels (cvt, fp8/fp4/bf16, MMA, TMA/im2col/swizzle, warp lane math)."
+
+[lib]
+name = "numsim_oplib"
+path = "src/lib.rs"
+
+[features]
+default = []
+# Expose `cvt::goldens` (GPU-recorded cvt rows) for downstream replay tests.
+goldens = []
+
+[dependencies]
+numsim-types = { path = "../numsim-types" }
+libm = "=0.2.16"

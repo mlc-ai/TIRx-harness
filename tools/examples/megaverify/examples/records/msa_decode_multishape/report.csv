@@ -1,0 +1,29 @@
+mode,item,checker,result,expected,seconds,ratio,noise,ours_us,original_us,note
+check,items3_ctas2_masked,mk,clean,,0.49,,,,,
+check,items5_ctas1,mk,clean,,0.76,,,,,
+check,items3_ctas2_split,mk,clean,,0.54,,,,,
+check,items16_ctas6,mk,clean,,2.31,,,,,
+faults,metadata_free_without_mma@items5_ctas1,mk,error,error,,,,,,
+faults,no_score_load_wait@items5_ctas1,mk,error,error,,,,,,
+faults,no_score_fence@items5_ctas1,mk,warning,warning,,,,,,
+faults,no_kv_empty_take@items5_ctas1,mk,error,error,,,,,,
+faults,no_p_tail_fence@items5_ctas1,mk,warning,warning,,,,,,
+faults,no_p_tail_after_fence@items5_ctas1,mk,warning,warning,,,,,,
+faults,no_output_fence@items5_ctas1,mk,warning,warning,,,,,,
+faults,idle_without_scores@items3_ctas2_masked,mk,error,error,,,,,,
+faults,merge_without_acquire@items3_ctas2_split,mk,error,error,,,,,,
+faults,merge_poll_all_threads@items3_ctas2_split,mk,error,error,,,,,,
+gpu,items5_ctas1,,correct,,,,,,,
+gpu,items3_ctas2_split,,correct,,,,,,,
+gpu,items3_ctas2_masked,,correct,,,,,,,
+gpu,items16_ctas6,,correct,,,,,,,
+gpu,large_items7_ctas2_kv4096,,correct,,,,,,,
+gpu,pressure_mtp_bf16_b128_q16_kv4096_h64,,correct,,,,,,,
+gpu,mtp_bf16_b128_q16_kv4096_h64,,correct,,,1.0035,1.0009,196.004,195.323,
+defect,MMA warp reads metadata slot but never arrives on union_free,mk,error,error,,,,,,race; control metadata_free_without_mma; upstream racecheck
+defect,no tcgen05.wait::ld before s_consumed arrive,mk,error,error,,,,,,tcgen05; PTX 9.7.18.6.4.5; control no_score_load_wait
+defect,no tcgen05.fence::before_thread_sync before s_consumed,mk,warning,warning,,,,,,tcgen05; PTX 9.7.18.6.4.4; control no_score_fence
+defect,no tcgen05.fence::before_thread_sync before p_ready_2,mk,warning,warning,,,,,,tcgen05; PTX 9.7.18.6.4.4; control no_p_tail_fence
+defect,no tcgen05.fence::before_thread_sync before o_free,mk,warning,warning,,,,,,tcgen05; PTX 9.7.18.6.4.4; control no_output_fence
+defect,no tcgen05.fence::after_thread_sync on S/P/O waiters,mk,warning,warning,,,,,,tcgen05; PTX 9.7.18.6.4.4; control no_p_tail_after_fence
+defect,merge flag reset by thread 0 races 128-thread poll (deadlock),mk,error,error,,,,,,sync; control merge_poll_all_threads; upstream synccheck

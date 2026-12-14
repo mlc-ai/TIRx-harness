@@ -1,0 +1,5 @@
+name = "mkspec"
+defaultTargets = ["MkSpec"]
+
+[[lean_lib]]
+name = "MkSpec"

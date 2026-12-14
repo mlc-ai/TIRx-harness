@@ -1,0 +1,26 @@
+[package]
+name = "numsim-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "numsim_core"
+path = "src/lib.rs"
+
+[dependencies]
+numsim-types = { path = "../numsim-types" }
+numsim-oplib = { path = "../numsim-oplib" }
+serde.workspace = true
+serde_json.workspace = true
+postcard.workspace = true
+
+[features]
+# The scenario builders of the integration tests (`testutil`); not in the library otherwise.
+testutil = []
+
+[dev-dependencies]
+# Replay the GPU-recorded cvt goldens through resolve_ptx.
+numsim-oplib = { path = "../numsim-oplib", features = ["goldens"] }
+# The integration tests build their programs with `testutil`.
+numsim-core = { path = ".", features = ["testutil"] }

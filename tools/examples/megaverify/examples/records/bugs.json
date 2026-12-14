@@ -1,0 +1,499 @@
+[
+ {
+  "family": "cudnn bsa",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "cudnn_sm100_bsa_forward_blk128",
+   "cudnn_sm100_bsa_forward_blk64"
+  ],
+  "what": "no tcgen05.wait::ld before freeing loaded TMEM columns"
+ },
+ {
+  "family": "cudnn dense gemm",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "cudnn_sm100_dense_blockscaled_gemm_persistent_amax",
+   "cudnn_sm100_dense_blockscaled_gemm_persistent_dsrelu_quant",
+   "cudnn_sm100_dense_blockscaled_gemm_persistent_srelu_quant",
+   "cudnn_sm100_dense_blockscaled_gemm_persistent_swiglu_interleaved_quant",
+   "cudnn_sm100_dense_gemm_persistent_swiglu"
+  ],
+  "what": "no tcgen05.wait::ld before accumulator release"
+ },
+ {
+  "family": "cudnn linear attention",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "cudnn_sm100_gdn2_recompute_f16",
+   "cudnn_sm100_gdn_bprop_f16",
+   "cudnn_sm100_gdn_prefill_f16",
+   "cudnn_sm100_gdn_recompute_f16"
+  ],
+  "what": "CG0 releases ACC0, ACC1, DSTATE_INP and DVDK without tcgen05.wait::ld and tcgen05.fence::before_thread_sync"
+ },
+ {
+  "family": "cudnn moe dglu",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "cudnn_sm100_moe_blockscaled_grouped_gemm_dglu_dbias",
+   "cudnn_sm100_moe_grouped_gemm_dglu_dbias"
+  ],
+  "what": "TMEM deallocated after the last record's loads with no tcgen05.wait::ld and fence"
+ },
+ {
+  "family": "cudnn proj_rope",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "cudnn_sm100_proj_rope_mxfp8_bf16in",
+   "cudnn_sm100_proj_rope_mxfp8_mxfp8in"
+  ],
+  "what": "no tcgen05.wait::ld before acc_empty arrive"
+ },
+ {
+  "family": "fa4",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "flash_attention4",
+   "flash_attention4_fp4"
+  ],
+  "what": "no tcgen05.wait::ld before softmax returns S"
+ },
+ {
+  "family": "flashinfer gdn prefill",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "flashinfer_gdn_cp_prefill_sm100",
+   "flashinfer_gdn_prefill_sm100"
+  ],
+  "what": "M/N and prefill deallocate Tensor Memory after tcgen05.ld without tcgen05.wait::ld"
+ },
+ {
+  "family": "flashinfer_blockscaled_contiguous_gather_grouped_gemm_swiglu_fusion_rubin",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "flashinfer_blockscaled_contiguous_gather_grouped_gemm_swiglu_fusion_rubin"
+  ],
+  "what": "no tcgen05.wait::ld before accumulator release"
+ },
+ {
+  "family": "msa sparse fwd",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "msa_sparse_atten_fwd_nvfp4_kv"
+  ],
+  "what": "S handed back to the MMA warp without tcgen05.wait::ld after the softmax's S loads"
+ },
+ {
+  "family": "msa_decode_multishape",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "msa_decode_multishape"
+  ],
+  "what": "no tcgen05.wait::ld before s_consumed arrive"
+ },
+ {
+  "family": "nvfp4_gemm",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "nvfp4_gemm"
+  ],
+  "what": "tmem_empty released before warps 5-7 finish their tcgen05.ld"
+ },
+ {
+  "family": "vsa_multishape",
+  "kind": "async",
+  "missing": "tcgen05.wait::ld",
+  "kernels": [
+   "vsa_multishape"
+  ],
+  "what": "blk64 without cross aliasing frees the S columns it loaded without tcgen05.wait::ld"
+ },
+ {
+  "family": "cudnn linear attention",
+  "kind": "async",
+  "missing": "tcgen05.commit and a wait between unpipelined tcgen05 operations",
+  "kernels": [
+   "cudnn_sm100_gdn2_bprop_f16",
+   "cudnn_sm100_gdn2_recompute_f16",
+   "cudnn_sm100_kda_bprop_f16"
+  ],
+  "what": "eight M128 N16 diagonal GEMMs and the M128 N128 dstate GEMM into the same TMEM columns without a wait (no pipelined pair)"
+ },
+ {
+  "family": "deepgemm mqa logits",
+  "kind": "async",
+  "missing": "tcgen05.commit and a wait between unpipelined tcgen05 operations",
+  "kernels": [
+   "deepgemm_sm100_fp4_mqa_logits"
+  ],
+  "what": "untracked Q-scale tcgen05.cp for block with no KV blocks"
+ },
+ {
+  "family": "deepgemm_sm100_fp8_fp4_gemm_1d1d",
+  "kind": "async",
+  "missing": "tcgen05.commit and a wait between unpipelined tcgen05 operations",
+  "kernels": [
+   "deepgemm_sm100_fp8_fp4_gemm_1d1d"
+  ],
+  "what": "unread SFA chunk tcgen05.cp copies unordered (effective M)"
+ },
+ {
+  "family": "flashmla sparse prefill",
+  "kind": "async",
+  "missing": "tcgen05.commit and a wait between unpipelined tcgen05 operations",
+  "kernels": [
+   "flashmla_sparse_prefill_head128_phase1"
+  ],
+  "what": "tcgen05.cp of the Q tail not pipelined before the MMA A reads at another address, no wait"
+ },
+ {
+  "family": "mega_moe",
+  "kind": "async",
+  "missing": "tcgen05.commit and a wait between unpipelined tcgen05 operations",
+  "kernels": [
+   "mega_moe"
+  ],
+  "what": "unread SFA chunk tcgen05.cp copies race"
+ },
+ {
+  "family": "cudnn dense gemm",
+  "kind": "async",
+  "missing": "cp.async.bulk.wait_group.read",
+  "kernels": [
+   "cudnn_sm100_dense_gemm_persistent_swiglu"
+  ],
+  "what": "C staging slot numbered by subtile: slot reused under bulk read"
+ },
+ {
+  "family": "kda_decode_multishape",
+  "kind": "async",
+  "missing": "cp.async.bulk.wait_group.read",
+  "kernels": [
+   "kda_decode_multishape"
+  ],
+  "what": "clc per-warp stores: thread 0's TMA reloads a state stage warps 1-3's bulk stores still read"
+ },
+ {
+  "family": "mla_dsv4_multishape",
+  "kind": "async",
+  "missing": "wait for the MMA to complete",
+  "kernels": [
+   "mla_dsv4_multishape"
+  ],
+  "what": "split-K FP8 layout E two-pass: chunks 2-3 staged over V bytes the second PV half may still read (only pv_half[0] waited)"
+ },
+ {
+  "family": "cudnn bsa",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "cudnn_sm100_bsa_backward_blk128"
+  ],
+  "what": "LSE stage rewritten by a bulk copy after the compute warps' generic reads, without fence.proxy.async"
+ },
+ {
+  "family": "cudnn linear attention",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "cudnn_sm100_gdn2_bprop_f16",
+   "cudnn_sm100_gdn2_prefill_f16",
+   "cudnn_sm100_gdn2_recompute_f16",
+   "cudnn_sm100_gdn_bprop_f16",
+   "cudnn_sm100_gdn_prefill_f16",
+   "cudnn_sm100_gdn_recompute_f16",
+   "cudnn_sm100_kda_bprop_f16"
+  ],
+  "what": "Q stage rewritten by TMA after ldmatrix reads, without fence.proxy.async"
+ },
+ {
+  "family": "deepep",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "deepep_dispatch"
+  ],
+  "what": "copy epilogue: next token's TMA load overwrites the slot's metadata after generic ld.shared reads, without fence.proxy.async"
+ },
+ {
+  "family": "deepgemm mqa logits",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "deepgemm_sm100_fp4_paged_mqa_logits",
+   "deepgemm_sm100_fp8_paged_mqa_logits"
+  ],
+  "what": "no fence.proxy.async before KV-stage TMA overwrite"
+ },
+ {
+  "family": "deepgemm_sm100_tf32_hc_prenorm_gemm",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "deepgemm_sm100_tf32_hc_prenorm_gemm"
+  ],
+  "what": "no generic-to-async proxy fence before TMA reuse of input slot"
+ },
+ {
+  "family": "flashinfer gdn prefill",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "flashinfer_gdn_cp_prefill_sm100",
+   "flashinfer_gdn_prefill_sm100"
+  ],
+  "what": "V stage reused by TMA after ldmatrix reads, no proxy fence"
+ },
+ {
+  "family": "flashinfer mamba ssu",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "flashinfer_mamba_ssu_mtp_horizontal"
+  ],
+  "what": "TMA reloads stage after generic reads, no proxy fence"
+ },
+ {
+  "family": "flashmla sparse prefill",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "flashmla_sparse_prefill_head64_phase1"
+  ],
+  "what": "no fence.proxy.async: cp.async RoPE writes before MMA read"
+ },
+ {
+  "family": "cudnn moe dglu",
+  "kind": "proxy",
+  "missing": "fence.proxy.tensormap acquire",
+  "kernels": [
+   "cudnn_sm100_moe_blockscaled_grouped_gemm_dglu_dbias",
+   "cudnn_sm100_moe_grouped_gemm_dglu_dbias"
+  ],
+  "what": "helper-written B TensorMap used without fence.proxy.tensormap::generic.acquire"
+ },
+ {
+  "family": "deepgemm mqa logits",
+  "kind": "sync",
+  "missing": "__syncwarp before lane 0 releases for the warp",
+  "kernels": [
+   "deepgemm_sm100_fp8_paged_mqa_logits"
+  ],
+  "what": "lane-0 kv_empty arrive without __syncwarp after warp reads"
+ },
+ {
+  "family": "cudnn linear attention",
+  "kind": "sync",
+  "missing": "bar.sync or an mbarrier between threads",
+  "kernels": [
+   "cudnn_sm100_gdn_bprop_f16"
+  ],
+  "what": "CG1's dQ*Q partials in DSTATE smem read by threads 0-63 and overwritten by the packed dstate of threads 0-7 with no CG1 join between"
+ },
+ {
+  "family": "deepep",
+  "kind": "sync",
+  "missing": "bar.sync or an mbarrier between threads",
+  "kernels": [
+   "deepep_combine"
+  ],
+  "what": "exit grid arrival by thread 0 after only a warp join: other warps' window writes unordered"
+ },
+ {
+  "family": "flashinfer_fast_topk_clusters",
+  "kind": "sync",
+  "missing": "bar.sync or an mbarrier between threads",
+  "kernels": [
+   "flashinfer_fast_topk_clusters"
+  ],
+  "what": "nc=1 round reset of bank counter races prior reads"
+ },
+ {
+  "family": "kda_backward_packed",
+  "kind": "sync",
+  "missing": "bar.sync or an mbarrier between threads",
+  "kernels": [
+   "kda_backward_packed"
+  ],
+  "what": "both megakernels: the work ring's slot rewritten with no order after the MMA warp's and warps 10-11's reads of its previous word (only tcgen05.commit arrivals in between)"
+ },
+ {
+  "family": "msa_decode_multishape",
+  "kind": "sync",
+  "missing": "bar.sync or an mbarrier between threads",
+  "kernels": [
+   "msa_decode_multishape"
+  ],
+  "what": "MMA warp reads metadata slot but never arrives on union_free"
+ },
+ {
+  "family": "radix topk",
+  "kind": "sync",
+  "missing": "bar.sync or an mbarrier between threads",
+  "kernels": [
+   "radix_topk_multi_cta",
+   "radix_topk_single_cta"
+  ],
+  "what": "equal lacks closing CTA barrier: s_ordered reuse race"
+ },
+ {
+  "family": "allgather_gemm",
+  "kind": "phase",
+  "missing": "phase gets ahead of the parity wait",
+  "kernels": [
+   "allgather_gemm"
+  ],
+  "what": "no-op stages: CTA 1's producer contributes no ab_full arrival (parity wait two phases back)"
+ },
+ {
+  "family": "cudnn linear attention",
+  "kind": "phase",
+  "missing": "phase gets ahead of the parity wait",
+  "kernels": [
+   "cudnn_sm100_gdn2_bprop_f16",
+   "cudnn_sm100_gdn_prefill_f16",
+   "cudnn_sm100_gdn_recompute_f16",
+   "cudnn_sm100_kda_bprop_f16"
+  ],
+  "what": "DSTATE0_ACC_STORED arrived after rows without chunks, phases ahead of the TCGEN warp's parity wait"
+ },
+ {
+  "family": "msa_prefill_multishape",
+  "kind": "phase",
+  "missing": "phase gets ahead of the parity wait",
+  "kernels": [
+   "msa_prefill_multishape"
+  ],
+  "what": "union: warpgroup 1 may stage its O tile while the TMA store of its previous tile still reads o_smem (one parity bit, two writers)"
+ },
+ {
+  "family": "kda_backward_packed",
+  "kind": "phase",
+  "missing": "deadlock",
+  "kernels": [
+   "kda_backward_packed"
+  ],
+  "what": "native mega: tiles-full arrive on m & 1, the MMA waits its running stage: deadlock after an odd forward stream"
+ },
+ {
+  "family": "msa_decode_multishape",
+  "kind": "phase",
+  "missing": "deadlock",
+  "kernels": [
+   "msa_decode_multishape"
+  ],
+  "what": "merge flag reset by thread 0 races 128-thread poll (deadlock)"
+ },
+ {
+  "family": "cudnn bsa",
+  "kind": "lifetime",
+  "missing": "Tensor Memory freed while another thread still accesses it",
+  "kernels": [
+   "cudnn_sm100_bsa_backward_blk64"
+  ],
+  "what": "TMEM deallocated before the last dQ MMA and the reduce warps' loads of it complete"
+ },
+ {
+  "family": "flashinfer gdn prefill",
+  "kind": "lifetime",
+  "missing": "Tensor Memory freed while another thread still accesses it",
+  "kernels": [
+   "flashinfer_gdn_cp_prefill_sm100"
+  ],
+  "what": "UTC fixup warp 0 deallocates Tensor Memory while the other compute warps may still load it"
+ },
+ {
+  "family": "flashmla sparse prefill",
+  "kind": "lifetime",
+  "missing": "Tensor Memory freed while another thread still accesses it",
+  "kernels": [
+   "flashmla_sparse_prefill_head128_phase1",
+   "flashmla_sparse_prefill_head128_small_topk_phase1"
+  ],
+  "what": "cta_group::2 TMEM deallocation without synchronizing with the peer CTA"
+ },
+ {
+  "family": "mla_dsv4_multishape",
+  "kind": "lifetime",
+  "missing": "Tensor Memory freed while another thread still accesses it",
+  "kernels": [
+   "mla_dsv4_multishape"
+  ],
+  "what": "H128: cta_group::2 deallocation without synchronizing the peer CTA's Tensor Memory accesses"
+ },
+ {
+  "family": "cudnn moe dglu",
+  "kind": "lifetime",
+  "missing": "CTA exits before remote arrivals complete",
+  "kernels": [
+   "cudnn_sm100_moe_blockscaled_grouped_gemm_dglu_dbias",
+   "cudnn_sm100_moe_grouped_gemm_dglu_dbias"
+  ],
+  "what": "peers' last scheduler-slot arrivals may reach the leader CTA after it exits"
+ },
+ {
+  "family": "gemm",
+  "kind": "lifetime",
+  "missing": "CTA exits before remote arrivals complete",
+  "kernels": [
+   "gemm"
+  ],
+  "what": "CTA 0 may exit before peers' last sched_fin arrival"
+ },
+ {
+  "family": "cudnn dense gemm",
+  "kind": "access",
+  "missing": "out-of-bounds read",
+  "kernels": [
+   "cudnn_sm100_dense_blockscaled_gemm_persistent_srelu_quant"
+  ],
+  "what": "unguarded prob load reads past the buffer"
+ },
+ {
+  "family": "kda_backward_packed",
+  "kind": "phase",
+  "missing": "deadlock",
+  "kernels": [
+   "kda_backward_packed"
+  ],
+  "what": "both megakernels: the loader waits dh_done two generations back for a dO slot; the dh MMA's next commit can pass it first, and the wait then holds for a phase that needs the loader's next dO"
+ },
+ {
+  "family": "mla_dsv4_multishape",
+  "kind": "phase",
+  "missing": "deadlock",
+  "kernels": [
+   "mla_dsv4_multishape"
+  ],
+  "what": "H128: only warp 4 waits a Q unit's release; warps 5-7 next wait the unit two phases on"
+ },
+ {
+  "family": "rubin_dsa_indexer",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "rubin_dsa_indexer_global"
+  ],
+  "what": "Lamport records written by st.relaxed.gpu and read by a bulk copy, without fence.proxy.async"
+ },
+ {
+  "family": "rubin_dsa_indexer",
+  "kind": "proxy",
+  "missing": "fence.proxy.async",
+  "kernels": [
+   "rubin_dsa_indexer_global"
+  ],
+  "what": "a CTA selecting two rows: the next row's bulk copy rewrites the Q buffer after the generic reads, without fence.proxy.async"
+ }
+]

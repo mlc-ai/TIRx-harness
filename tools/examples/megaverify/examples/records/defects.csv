@@ -1,0 +1,72 @@
+example,defects,found_by_mk,confirmed_by_control,no_control,also_upstream,kinds
+allgather_gemm,3,3,3,0,0,phase:1 tcgen05:1 usage:1
+cudnn_sm100_bsa_backward_blk128,3,3,3,0,0,proxy:1 tcgen05:2
+cudnn_sm100_bsa_backward_blk64,3,3,3,0,1,lifetime:1 tcgen05:2
+cudnn_sm100_bsa_forward_blk128,3,3,3,0,0,async:1 tcgen05:2
+cudnn_sm100_bsa_forward_blk64,3,3,3,0,0,async:1 tcgen05:2
+cudnn_sm100_dense_blockscaled_gemm_persistent_amax,2,2,2,0,0,async:1 tcgen05:1
+cudnn_sm100_dense_blockscaled_gemm_persistent_dsrelu_quant,4,4,2,2,0,async:1 scope:2 tcgen05:1
+cudnn_sm100_dense_blockscaled_gemm_persistent_srelu_quant,5,5,3,2,1,access:1 async:1 scope:2 tcgen05:1
+cudnn_sm100_dense_blockscaled_gemm_persistent_swiglu_interleaved_quant,4,4,2,2,0,async:1 scope:2 tcgen05:1
+cudnn_sm100_dense_gemm_persistent_swiglu,6,6,4,2,2,async:3 scope:2 tcgen05:1
+cudnn_sm100_dsa_sparse_attention_backward,3,3,3,0,0,lifetime:1 tcgen05:2
+cudnn_sm100_flex_attention_backward,5,5,2,3,0,scope:3 tcgen05:2
+cudnn_sm100_flex_attention_forward_hd256,5,5,2,3,0,scope:3 tcgen05:2
+cudnn_sm100_gdn2_bprop_f16,6,6,6,0,2,async:1 phase:1 proxy:1 sync:1 tcgen05:2
+cudnn_sm100_gdn2_prefill_f16,3,3,3,0,0,proxy:1 sync:1 tcgen05:1
+cudnn_sm100_gdn2_recompute_f16,5,5,5,0,0,async:2 proxy:1 sync:1 tcgen05:1
+cudnn_sm100_gdn_bprop_f16,6,6,6,0,0,async:2 proxy:1 sync:2 tcgen05:1
+cudnn_sm100_gdn_prefill_f16,7,7,7,0,2,async:2 phase:1 proxy:1 sync:2 tcgen05:1
+cudnn_sm100_gdn_recompute_f16,8,8,8,0,2,async:1 phase:1 proxy:2 sync:2 tcgen05:2
+cudnn_sm100_kda_bprop_f16,7,7,7,0,1,async:1 phase:1 proxy:1 sync:1 tcgen05:3
+cudnn_sm100_moe_blockscaled_grouped_gemm_dglu_dbias,8,8,5,3,0,async:1 lifetime:2 proxy:1 scope:2 tcgen05:2
+cudnn_sm100_moe_grouped_gemm_dglu_dbias,8,8,5,3,0,async:1 lifetime:2 proxy:1 scope:2 tcgen05:2
+cudnn_sm100_proj_rope_mxfp8_bf16in,2,2,2,0,0,async:1 tcgen05:1
+cudnn_sm100_proj_rope_mxfp8_mxfp8in,2,2,2,0,0,async:1 tcgen05:1
+deepep_combine,1,1,1,0,0,sync:1
+deepep_dispatch,1,1,1,0,0,proxy:1
+deepgemm_sm100_fp4_mqa_logits,2,2,2,0,1,async:1 tcgen05:1
+deepgemm_sm100_fp4_paged_mqa_logits,1,1,1,0,1,proxy:1
+deepgemm_sm100_fp8_fp4_gemm_1d1d,3,3,1,2,0,async:1 scope:2
+deepgemm_sm100_fp8_mqa_logits,1,1,1,0,0,tcgen05:1
+deepgemm_sm100_fp8_paged_mqa_logits,4,4,4,0,1,proxy:2 sync:2
+deepgemm_sm100_tf32_hc_prenorm_gemm,6,6,6,0,1,lifetime:1 proxy:1 tcgen05:4
+flash_attention4,6,6,5,1,1,async:3 tcgen05:2 usage:1
+flash_attention4_fp4,3,3,3,0,0,async:1 tcgen05:2
+flash_attention_backward,5,5,1,4,0,lifetime:1 scope:3 tcgen05:1
+flashinfer_act_and_mul,1,1,1,0,1,same-value:1
+flashinfer_add_rmsnorm_fp4quant,1,1,1,0,1,same-value:1
+flashinfer_blockscaled_contiguous_gather_grouped_gemm_swiglu_fusion_rubin,3,3,3,0,0,async:1 tcgen05:2
+flashinfer_fast_topk_clusters,1,1,1,0,1,sync:1
+flashinfer_fused_dit_layernorm,2,2,2,0,2,same-value:2
+flashinfer_gdn_cp_prefill_sm100,7,7,7,0,1,async:2 lifetime:1 proxy:1 sync:1 tcgen05:2
+flashinfer_gdn_decode_bf16_wide_vec_t1,1,1,1,0,0,same-value:1
+flashinfer_gdn_decode_fp32_mtp_warp,1,1,1,0,0,same-value:1
+flashinfer_gdn_prefill_sm100,2,2,2,0,0,async:1 proxy:1
+flashinfer_kda_decode_grouped,1,1,1,0,1,sync:1
+flashinfer_kda_decode_one_warp,1,1,1,0,1,sync:1
+flashinfer_mamba_ssu_mtp_horizontal,2,2,2,0,2,proxy:1 usage:1
+flashinfer_mamba_ssu_mtp_simple,2,2,1,1,1,access:1 usage:1
+flashinfer_mamba_ssu_mtp_vertical,1,1,1,0,1,usage:1
+flashinfer_mxfp8_quantize,1,1,1,0,1,same-value:1
+flashinfer_rmsnorm_fp4quant,1,1,1,0,1,same-value:1
+flashmla_sparse_decode_head64,1,1,1,0,0,tcgen05:1
+flashmla_sparse_prefill_head128_phase1,5,5,3,2,0,async:1 lifetime:1 scope:2 tcgen05:1
+flashmla_sparse_prefill_head128_small_topk_phase1,7,7,3,4,0,lifetime:1 scope:4 tcgen05:2
+flashmla_sparse_prefill_head64_phase1,2,2,2,0,1,proxy:1 tcgen05:1
+gemm,7,7,4,3,0,lifetime:2 scope:2 tcgen05:3
+kda_backward_packed,9,9,9,0,2,lifetime:2 phase:2 sync:3 tcgen05:2
+kda_decode_multishape,2,2,2,0,1,async:2
+kda_forward_portfolio_multishape,8,8,8,0,0,lifetime:1 tcgen05:7
+mega_moe,6,5,3,2,0,async:1 lifetime:1 scope:2 sync:1 tcgen05:1
+mla_dsv4_multishape,6,6,5,1,2,async:1 lifetime:1 phase:1 scope:1 sync:1 tcgen05:1
+moe_fp8,3,3,1,2,0,scope:3
+msa_decode_multishape,7,7,7,0,2,async:1 phase:1 sync:1 tcgen05:4
+msa_prefill_multishape,3,3,3,0,0,phase:1 tcgen05:2
+msa_sparse_atten_fwd,3,3,3,0,1,tcgen05:2 usage:1
+msa_sparse_atten_fwd_nvfp4_kv,4,4,4,0,1,async:1 tcgen05:2 usage:1
+nvfp4_gemm,5,5,3,2,2,async:1 lifetime:1 scope:1 tcgen05:2
+radix_topk_multi_cta,3,3,3,0,1,same-value:1 sync:2
+radix_topk_single_cta,1,1,1,0,1,sync:1
+vsa_multishape,3,3,3,0,0,async:1 tcgen05:2
+TOTAL,257,256,212,44,44,access:2 async:41 lifetime:19 phase:10 proxy:20 same-value:9 scope:38 sync:26 tcgen05:85 usage:7

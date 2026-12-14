@@ -1,0 +1,31 @@
+mode,item,checker,result,expected,seconds,ratio,noise,ours_us,original_us,note
+check,k_multistage_pdl,mk,clean,,1.72,,,,,
+check,one_cta_empty_edges_12_tiles,mk,clean,,3.51,,,,,
+check,one_cta_routing_tail_16_tiles,mk,clean,,4.9,,,,,
+check,one_cta_materialized_gather_72_tiles,mk,clean,,16.24,,,,,
+faults,restore_source_bulk_read_wait@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_a_empty_wait@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_sfa_t_empty_wait@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_accumulator_load_wait@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_a_empty_wait@one_cta_materialized_gather_72_tiles,mk,error,error,,,,,,
+faults,missing_scale_tmem_fence@one_cta_routing_tail_16_tiles,mk,warning,warning,,,,,,
+faults,no_tile_empty_wait@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_acc_empty_wait@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_tile_empty_wait@one_cta_empty_edges_12_tiles,mk,error,error,,,,,,
+faults,missing_accumulator_tmem_fence@one_cta_routing_tail_16_tiles,mk,warning,warning,,,,,,
+faults,no_a_full_wait@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_a_full_wait@one_cta_materialized_gather_72_tiles,mk,error,error,,,,,,
+faults,no_b_full_wait@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_acc_full_wait@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_gather_proxy_fence@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_store_proxy_fence@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_gather_proxy_fence@one_cta_materialized_gather_72_tiles,mk,error,error,,,,,,
+faults,no_staging_barrier@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,no_pdl_wait@k_multistage_pdl,mk,error,error,,,,,,
+faults,staging_ring_one_short@one_cta_routing_tail_16_tiles,mk,error,error,,,,,,
+faults,missing_scale_tmem_fence@one_cta_materialized_gather_72_tiles,mk,warning,warning,,,,,,
+gpu,run,,FAIL,,,,,,,needs sm_107a; the server is sm_100a
+cost,large_bench_g4_m512_n4096_k7168,,clean,,507.64,9.465,,,,"floor 53.63 s, P_eff 2.5; engine 91.85 s; rest -3809.01 s"
+defect,no before_thread_sync after transformed-scale tcgen05.st,mk,warning,warning,,,,,,tcgen05; control missing_scale_tmem_fence
+defect,no before_thread_sync after accumulator tcgen05.ld before handoff,mk,warning,warning,,,,,,tcgen05; control missing_accumulator_tmem_fence
+defect,no tcgen05.wait::ld before accumulator release,mk,error,error,,,,,,tcgen05; control no_accumulator_load_wait
