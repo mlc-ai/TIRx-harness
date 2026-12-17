@@ -210,10 +210,14 @@ def _flash_mla_sparse_fwd() -> NumSimCase:
 
 
 def _sparse_prefill_head64() -> NumSimCase:
+    # The case's -1 index makes an out-of-bounds TMA gather through the KV maps. Their span
+    # (s_kv x 1 KiB) makes them large allocation-class, so PTX requires 128 KiB accessible
+    # from each map's address, and kv_part1 starts 512 B into KV: s_kv=128 left 127.5 KiB.
+    # s_kv=256 keeps that gather defined.
     return prepare_sparse_prefill_case(
         "sparse_flashmla_prefill_head64_phase1",
         s_q=1,
-        s_kv=128,
+        s_kv=256,
         topk=128,
         d_qk=512,
         h_q=64,
