@@ -294,6 +294,27 @@ def time_fn(fn, args, device, warmup: int, iters: int):
         return start.elapsed_time(end) / iters, "cuda_event"
 
 
+def _rms(value):
+    rms = float(value.square().mean().sqrt().item())
+    if math.isfinite(rms):
+        return rms
+    # A finite tensor can overflow the float32 sum of squares. Scale only
+    # on overflow, keeping the normal reduction on the existing fast path.
+    scale = float(value.abs().max().item())
+    if not math.isfinite(scale):
+        return math.inf
+    return scale * float((value / scale).square().mean().sqrt().item())
+
+
+def _rms_ratio(error, reference, max_error):
+    ratio = error.square().mean().sqrt() / (reference.square().mean().sqrt() + 1e-8)
+    result = float(ratio.item())
+    # An overflowing denominator can yield zero even with a nonzero error.
+    if not math.isfinite(result) or (result == 0 and max_error > 0):
+        return _rms(error) / (_rms(reference) + 1e-8)
+    return result
+
+
 def compare_outputs(
     candidate,
     baseline,
@@ -412,9 +433,7 @@ def compare_outputs(
         rel_error = abs_error / (torch.abs(y) + 1e-8)
         output_atol = atol
         if scale_atol_by_rms:
-            output_atol = atol * (
-                float(torch.mean(torch.square(y)).sqrt().item()) if y.numel() else 0.0
-            )
+            output_atol = atol * (_rms(y) if y.numel() else 0.0)
         exceeds = (abs_error > output_atol) & (rel_error > rtol)
         output_max_abs = float(abs_error.max().item()) if abs_error.numel() else 0.0
         max_abs = max(max_abs, output_max_abs)
@@ -423,9 +442,7 @@ def compare_outputs(
         bad += int(exceeds.sum().item())
         if required_rms_error_ratios is not None:
             if abs_error.numel():
-                rms_error = torch.mean(torch.square(x - y)).sqrt()
-                rms_reference = torch.mean(torch.square(y)).sqrt()
-                rms_ratio = float((rms_error / (rms_reference + 1e-8)).item())
+                rms_ratio = _rms_ratio(abs_error, y, output_max_abs)
             else:
                 rms_ratio = 0.0
             max_rms_ratio = max(max_rms_ratio, rms_ratio)
@@ -534,10 +551,10 @@ def compare_tensors(
         total += error.numel()
         bad += int((~close).sum().item())
         if error.numel():
-            max_abs = max(max_abs, float(error.max().item()))
+            output_max_abs = float(error.max().item())
+            max_abs = max(max_abs, output_max_abs)
             max_rel = max(max_rel, float((error / (y.abs() + 1e-8)).max().item()))
-            rms = error.square().mean().sqrt() / (y.square().mean().sqrt() + 1e-8)
-            rms_ratio = float(rms.item())
+            rms_ratio = _rms_ratio(error, y, output_max_abs)
             max_rms = max(max_rms, rms_ratio)
             if required_rms_error_ratios is not None:
                 if len(required_rms_error_ratios) != len(ref_outputs):
@@ -545,7 +562,7 @@ def compare_tensors(
                 limit = float(required_rms_error_ratios[index])
                 # Match compare_outputs: a negligible maximum error passes
                 # immediately, so an exact output never trips the ratio.
-                if float(error.max().item()) > 1e-6 and rms_ratio >= limit:
+                if output_max_abs > 1e-6 and rms_ratio >= limit:
                     failures.append(
                         f"output {index}: normalized RMS ratio {rms_ratio:.6g} >= {limit:.6g}"
                     )
